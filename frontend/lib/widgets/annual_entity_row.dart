@@ -150,36 +150,66 @@ class AnnualEntityRow extends StatelessWidget {
 }
 
 class EntityActionsMenu extends StatelessWidget {
-  final VoidCallback onEdit, onDelete;
+  final VoidCallback? onEdit, onDelete, onArchive, onRestore;
   const EntityActionsMenu({
     super.key,
-    required this.onEdit,
-    required this.onDelete,
+    this.onEdit,
+    this.onDelete,
+    this.onArchive,
+    this.onRestore,
   });
   @override
   Widget build(BuildContext context) => PopupMenuButton<String>(
-    onSelected: (value) => value == 'edit' ? onEdit() : onDelete(),
+    onSelected: (value) => switch (value) {
+      'edit' => onEdit?.call(),
+      'archive' => onArchive?.call(),
+      'restore' => onRestore?.call(),
+      _ => onDelete?.call(),
+    },
     itemBuilder: (context) => [
-      PopupMenuItem(
-        value: 'edit',
-        child: Row(
-          children: [
-            const Icon(Icons.edit_outlined),
-            const SizedBox(width: 8),
-            Text(context.tr('Modifier')),
-          ],
+      if (onEdit != null)
+        PopupMenuItem(
+          value: 'edit',
+          child: Row(
+            children: [
+              const Icon(Icons.edit_outlined),
+              const SizedBox(width: 8),
+              Text(context.tr('Modifier')),
+            ],
+          ),
         ),
-      ),
-      PopupMenuItem(
-        value: 'delete',
-        child: Row(
-          children: [
-            const Icon(Icons.delete_outline, color: Colors.redAccent),
-            const SizedBox(width: 8),
-            Text(context.tr('Supprimer')),
-          ],
+      if (onArchive != null || onRestore != null)
+        PopupMenuItem(
+          value: onRestore != null ? 'restore' : 'archive',
+          child: Row(
+            children: [
+              Icon(
+                onRestore != null
+                    ? Icons.unarchive_outlined
+                    : Icons.inventory_2_outlined,
+                color: Theme.of(context).brightness == Brightness.dark
+                    ? Colors.greenAccent
+                    : Colors.green.shade800,
+              ),
+              const SizedBox(width: 8),
+              Text(context.tr(onRestore != null ? 'Désarchiver' : 'Archiver')),
+            ],
+          ),
         ),
-      ),
+      if (onDelete != null)
+        PopupMenuItem(
+          value: 'delete',
+          child: Row(
+            children: [
+              Icon(
+                Icons.delete_outline,
+                color: Theme.of(context).colorScheme.error,
+              ),
+              const SizedBox(width: 8),
+              Text(context.tr('Supprimer')),
+            ],
+          ),
+        ),
     ],
   );
 }

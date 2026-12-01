@@ -13,23 +13,27 @@ import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
 import 'package:provider/provider.dart';
 
-import 'package:mysold/services/budget_service.dart';
+import 'package:mysold/widgets/entity_lifecycle.dart';
 import 'package:mysold/l10n/app_localizations.dart';
 import 'package:mysold/screens/profile/add_category_page.dart';
-import 'package:mysold/providers/user_data_provider.dart';
 import 'package:mysold/screens/settings/currency_provider.dart';
 import 'package:mysold/screens/settings/privacy_provider.dart';
-import 'package:mysold/services/security_gate.dart';
 
 class CategoriePage extends StatefulWidget {
   final String userId;
-  const CategoriePage({super.key, required this.userId});
+  final bool showArchives;
+  const CategoriePage({
+    super.key,
+    required this.userId,
+    this.showArchives = false,
+  });
 
   @override
   State<CategoriePage> createState() => _CategoriePageState();
 }
 
 class _CategoriePageState extends State<CategoriePage> {
+  bool get _showArchives => widget.showArchives;
   int _selectedIndex = 0;
   late Stream<QuerySnapshot<Map<String, dynamic>>> _categoryStream;
   Object? _summaryGeneration;
@@ -123,81 +127,20 @@ class _CategoriePageState extends State<CategoriePage> {
     }
   }
 
-  Future<void> _confirmDelete(_CategoryViewModel category) async {
-    if (category.name.toLowerCase() == 'others') {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.tr('La categorie Others est protegee'))),
-      );
-      return;
-    }
-
-    final isUsed = await BudgetService(
-      userId: widget.userId,
-    ).isCategoryInUse(category.id);
-    if (!mounted) return;
-
-    if (isUsed) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            context.tr('Cette categorie est utilisee par des transactions.'),
-          ),
-        ),
-      );
-      return;
-    }
-
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) {
-        return AlertDialog(
-          title: Text(context.tr('Supprimer la categorie')),
-          content: Text(
-            context.trParams(
-              'Supprimer « {name} » ? Les transactions existantes ne seront pas supprimées.',
-              {'name': category.name},
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: Text(context.tr('Annuler')),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: Text(
-                context.tr('Supprimer'),
-                style: const TextStyle(color: Colors.redAccent),
-              ),
-            ),
-          ],
-        );
-      },
-    );
-
-    if (confirmed != true) return;
-
-    final authorized = await SecurityGate.requestPin(
-      context,
-      title: context.tr('Suppression protegee'),
-      message: context.tr(
-        'Confirmez votre PIN avant de supprimer cette categorie.',
-      ),
-    );
-    if (!authorized || !mounted) return;
-
-    await _categoriesRef.doc(category.id).delete();
-    if (!mounted) return;
-    context.read<UserDataProvider>().invalidateReferences();
-  }
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       extendBody: true,
       appBar: appPageBar(
         context,
-        title: Text(context.tr('Gestion des categories')),
+        title: Text(_showArchives ? 'Archives' : 'Gestion des categories'),
+        actions: [
+          if (!_showArchives)
+            entityArchiveButton(
+              context,
+              (_) => CategoriePage(userId: widget.userId, showArchives: true),
+            ),
+        ],
       ),
       bottomNavigationBar: AppPageTabMenu(
         keyPrefix: 'category',
@@ -208,11 +151,13 @@ class _CategoriePageState extends State<CategoriePage> {
           if (index != _selectedIndex) setState(() => _selectedIndex = index);
         },
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _openAddCategorie(),
-        icon: const Icon(Icons.add),
-        label: Text(context.tr('Categorie')),
-      ),
+      floatingActionButton: _showArchives
+          ? null
+          : FloatingActionButton.extended(
+              onPressed: () => _openAddCategorie(),
+              icon: const Icon(Icons.add),
+              label: Text(context.tr('Categorie')),
+            ),
       body: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
         stream: _categoryStream,
         builder: (context, categories) => FutureBuilder<Map<String, dynamic>>(
@@ -242,6 +187,9 @@ class _CategoriePageState extends State<CategoriePage> {
               }
             }
             final models = categories.data!.docs
+                .where(
+                  (doc) => (doc.data()['archived'] == true) == _showArchives,
+                )
                 .map(
                   (doc) =>
                       _CategoryViewModel.fromFirestore(doc.id, doc.data(), doc),
@@ -268,7 +216,11 @@ class _CategoriePageState extends State<CategoriePage> {
     final categories = models
         .where((category) => category.type == type)
         .toList();
-    if (categories.isEmpty) return _buildEmptyState(isExpense);
+    if (categories.isEmpty) {
+      if (_showArchives)
+        return Center(child: Text(context.tr('Aucun élément archivé')));
+      return _buildEmptyState(isExpense);
+    }
     final total = categories.fold(
       0.0,
       (sum, category) => sum + (_totals[category.id] ?? 0),
@@ -468,8 +420,33 @@ class _CategoriePageState extends State<CategoriePage> {
         if (mounted) setState(() {});
       },
       menu: EntityActionsMenu(
-        onEdit: () => _openAddCategorie(doc: category.snapshot),
-        onDelete: () => _confirmDelete(category),
+        onEdit: category.archived
+            ? null
+            : () => _openAddCategorie(doc: category.snapshot),
+        onArchive: category.archived || category.name.toLowerCase() == 'others'
+            ? null
+            : () => changeEntityLifecycle(
+                context,
+                reference: _categoriesRef.doc(category.id),
+                name: category.name,
+                action: EntityAction.archive,
+              ),
+        onRestore: !category.archived
+            ? null
+            : () => changeEntityLifecycle(
+                context,
+                reference: _categoriesRef.doc(category.id),
+                name: category.name,
+                action: EntityAction.restore,
+              ),
+        onDelete: category.name.toLowerCase() == 'others'
+            ? null
+            : () => changeEntityLifecycle(
+                context,
+                reference: _categoriesRef.doc(category.id),
+                name: category.name,
+                action: EntityAction.delete,
+              ),
       ),
     );
   }
@@ -559,6 +536,7 @@ class _CategoryViewModel {
   final String type;
   final Color color;
   final IconData icon;
+  final bool archived;
   final DocumentSnapshot? snapshot;
 
   const _CategoryViewModel({
@@ -567,6 +545,7 @@ class _CategoryViewModel {
     required this.type,
     required this.color,
     required this.icon,
+    required this.archived,
     this.snapshot,
   });
 
@@ -584,6 +563,7 @@ class _CategoryViewModel {
         data['icon'] ?? Icons.category.codePoint,
         fontFamily: 'MaterialIcons',
       ),
+      archived: data['archived'] == true,
       snapshot: snapshot,
     );
   }

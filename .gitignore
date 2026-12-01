@@ -35,6 +35,7 @@ test-artifacts/
 **/coverage/
 frontend/.debug/
 compose.local.yaml
+/tool/
 
 # Raw phone captures may contain private transactions or balances.
 /docs/assets/mois-*.webp

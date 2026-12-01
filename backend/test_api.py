@@ -154,11 +154,94 @@ class ApiTests(unittest.TestCase):
         self.seed()
         transaction = {'amount': 10, 'date': DATE, 'type': 'expense', 'fromAccountId': 'cash', 'categoryId': 'expense'}
         self.assertEqual(self.commit([self.operation('transactions/t1', transaction)]).status_code, 200)
-        self.assertEqual(self.commit([self.operation('accounts/cash', action='delete')]).status_code, 409)
-        self.assertEqual(self.commit([self.operation('categories/expense', action='delete')]).status_code, 409)
+        account_error = self.commit([self.operation('accounts/cash', action='delete')])
+        self.assertEqual(account_error.status_code, 409)
+        self.assertIn('compte est utilisé par des transactions', account_error.json['message'])
+        category_error = self.commit([self.operation('categories/expense', action='delete')])
+        self.assertEqual(category_error.status_code, 409)
+        self.assertIn('Réaffectez les transactions', category_error.json['message'])
+        holding_error = self.commit([self.operation('accounts/holding', action='delete')])
+        self.assertEqual(holding_error.status_code, 409)
+        self.assertIn('compte support', holding_error.json['message'])
         transaction['fromAccountId'] = 'missing'
         self.assertEqual(self.commit([self.operation('transactions/t2', transaction)]).status_code, 400)
         self.assertIsNone(self.get('transactions/t2'))
+
+    def test_archived_category_keeps_history_and_blocks_new_use(self):
+        self.seed()
+        category = 'categories/expense'
+        transaction = {'amount': 10, 'date': DATE, 'type': 'expense',
+                       'fromAccountId': 'cash', 'categoryId': 'expense'}
+        self.assertEqual(self.commit([self.operation('transactions/t1', transaction)]).status_code, 200)
+        self.assertEqual(self.commit([self.operation(category, {'archived': True}, 'update')]).status_code, 200)
+        self.assertEqual(self.get('transactions/t1')['categoryId'], 'expense')
+        self.assertEqual(self.get(category)['name'], 'Courses')
+        self.assertEqual(self.commit([self.operation('transactions/t1', {'description': 'Note'}, 'update')]).status_code, 200)
+        response = self.commit([self.operation('transactions/t1', {'amount': 11}, 'update')])
+        self.assertEqual(response.json['code'], 'archived')
+        response = self.commit([self.operation('transactions/t2', transaction)])
+        self.assertEqual(response.json['code'], 'archived')
+        self.assertIsNone(self.get('transactions/t2'))
+        self.assertEqual(self.commit([self.operation(category, action='delete')]).json['code'], 'in-use')
+        self.assertEqual(self.commit([self.operation(category, {'archived': False}, 'update')]).status_code, 200)
+        self.assertEqual(self.commit([self.operation('transactions/t2', transaction)]).status_code, 200)
+
+    def test_archive_balances_dependencies_and_unused_delete(self):
+        self.seed()
+        archive = {'archived': True}
+        restore = {'archived': False}
+        cash, holding, gold = 'accounts/cash', 'accounts/holding', 'investments/gold'
+        self.assertEqual(self.commit([self.operation(cash, archive, 'update')]).json['code'], 'nonzero-balance')
+        self.assertEqual(self.commit([self.operation(holding, archive, 'update')]).json['code'], 'in-use')
+        self.assertEqual(self.commit([self.operation(gold, archive, 'update'),
+                                      self.operation(holding, archive, 'update')]).status_code, 200)
+        self.assertEqual(self.commit([self.operation(gold, restore, 'update')]).json['code'], 'archived')
+        self.assertEqual(self.commit([self.operation(holding, restore, 'update'),
+                                      self.operation(gold, restore, 'update')]).status_code, 200)
+        self.assertEqual(self.commit([self.operation(gold, action='delete'),
+                                      self.operation(holding, action='delete')]).status_code, 200)
+        self.assertIsNone(self.get(gold))
+        self.assertIsNone(self.get(holding))
+        self.assertEqual(self.commit([self.operation(cash, {'balance': 0}, 'update')]).status_code, 200)
+        self.assertEqual(self.commit([self.operation(cash, action='delete')]).json['code'], 'in-use')
+        self.assertEqual(self.commit([self.operation(cash, archive, 'update')]).status_code, 200)
+        self.assertEqual(self.commit([self.operation(cash, {'balance': 1}, 'update')]).json['code'], 'nonzero-balance')
+        self.assertEqual(self.get(cash)['balance'], 0)
+
+    def test_transaction_delete_requires_unarchiving_references_and_rolls_back(self):
+        self.seed()
+        destination = 'accounts/destination'
+        transfer = {'amount': 10, 'date': DATE, 'type': 'transfer',
+                    'fromAccountId': 'cash', 'toAccountId': 'destination'}
+        expense = {'amount': 10, 'date': DATE, 'type': 'expense',
+                   'fromAccountId': 'cash', 'categoryId': 'expense'}
+        investment = {'amount': 10, 'date': DATE, 'type': 'investment',
+                      'fromAccountId': 'cash', 'toAccountId': 'holding', 'investmentId': 'gold'}
+        self.assertEqual(self.commit([
+            self.operation(destination, {'name': 'Destination', 'balance': 0}),
+            self.operation('transactions/tr', transfer),
+            self.operation('transactions/exp', expense),
+            self.operation('transactions/inv', investment),
+        ]).status_code, 200)
+        for entity, tx, label in [
+            (destination, 'transactions/tr', 'compte archivé'),
+            ('categories/expense', 'transactions/exp', 'catégorie archivée'),
+            ('investments/gold', 'transactions/inv', 'actif archivé'),
+        ]:
+            with self.subTest(entity=entity):
+                self.assertEqual(self.commit([self.operation(entity, {'archived': True}, 'update')]).status_code, 200)
+                response = self.commit([
+                    self.operation('accounts/cash', {'balance': {'_op': 'increment', 'value': 10}}, 'update'),
+                    self.operation(tx, action='delete'),
+                ])
+                self.assertEqual(response.status_code, 409)
+                self.assertEqual(response.json['code'], 'archived')
+                self.assertIn(label, response.json['message'])
+                self.assertEqual(self.get('accounts/cash')['balance'], 100)
+                self.assertIsNotNone(self.get(tx))
+                self.assertEqual(self.commit([self.operation(entity, {'archived': False}, 'update')]).status_code, 200)
+                self.assertEqual(self.commit([self.operation(tx, action='delete')]).status_code, 200)
+                self.assertIsNone(self.get(tx))
 
     def test_investment_purchase_withdrawal_and_managed_balances(self):
         self.seed()

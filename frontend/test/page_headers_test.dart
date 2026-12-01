@@ -5,6 +5,60 @@ import 'package:mysold/widgets/app_design.dart';
 import 'package:mysold/widgets/auth_layout.dart';
 
 void main() {
+  testWidgets(
+    'Archive action opens a dedicated page and returns to management',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 700);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: Builder(
+            builder: (context) => Scaffold(
+              appBar: appPageBar(
+                context,
+                title: const Text('Gestion des investissements'),
+                actions: [
+                  entityArchiveButton(
+                    context,
+                    (context) => Scaffold(
+                      appBar: appPageBar(
+                        context,
+                        title: const Text('Archives'),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      final title = find.text('Gestion des investissements');
+      final archive = find.byTooltip('Archives');
+      expect(tester.getRect(archive).right, lessThanOrEqualTo(320 - 12));
+      expect(
+        tester.getRect(title).right,
+        lessThanOrEqualTo(tester.getRect(archive).left),
+      );
+      await tester.tap(archive);
+      await tester.pumpAndSettle();
+      expect(find.text('Archives'), findsOneWidget);
+      expect(title, findsNothing);
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      expect(title, findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   for (final width in [320.0, 390.0, 1440.0]) {
     for (final scale in [1.0, 2.0]) {
       testWidgets('PIN branding is centered and spaced at $width/$scale', (

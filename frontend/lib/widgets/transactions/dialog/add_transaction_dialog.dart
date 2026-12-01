@@ -82,8 +82,20 @@ class _AddTransactionDialogState extends State<AddTransactionDialog> {
     if (userId == null) return;
 
     final references = context.read<UserDataProvider>();
-    final comptes = await references.getManualAccounts();
-    final categories = await references.getCategories(type: _type);
+    final old = widget.existingTransaction;
+    final comptes = {...await references.getManualAccounts()};
+    final oldAccount = old?.fromAccountId;
+    if (oldAccount != null && !comptes.containsKey(oldAccount)) {
+      final allAccounts = await references.getAccounts();
+      if (allAccounts.containsKey(oldAccount)) {
+        comptes[oldAccount] = allAccounts[oldAccount]!;
+      }
+    }
+    final categories = {
+      for (final entry in (await references.getCategories(type: _type)).entries)
+        if (entry.value['archived'] != true || entry.key == old?.categoryId)
+          entry.key: entry.value,
+    };
 
     if (!mounted) return;
     setState(() {

@@ -594,6 +594,9 @@ def resolve(value, previous=None, depth=0):
 
 
 def validate_document(path, data):
+    if path.split('/')[0] in {'accounts', 'categories', 'investments'}:
+        if 'archived' in data and type(data['archived']) is not bool:
+            raise Problem('Statut d’archivage invalide.')
     if not isinstance(data, dict):
         raise Problem('Document invalide.')
     if len(json.dumps(data)) > 262144:
@@ -642,6 +645,12 @@ def validate_document(path, data):
             raise Problem('Les comptes source et destination doivent être différents.')
 
 
+TRANSACTION_LINKS = (
+    ('fromAccountId', 'accounts'), ('toAccountId', 'accounts'),
+    ('categoryId', 'categories'), ('investmentId', 'investments'),
+)
+
+
 def validate_links(db, uid, path, data, previous=None):
     collection = path.split('/')[0]
     if path == 'user':
@@ -656,11 +665,17 @@ def validate_links(db, uid, path, data, previous=None):
         if collection == 'annualReferences' and path.split('/')[-1] != digest(data['entityPath'] + ':' + str(data['year'])):
             raise Problem('Identifiant de référence invalide.')
     if collection == 'transactions':
-        for field, target in (('fromAccountId', 'accounts'), ('toAccountId', 'accounts'),
-                              ('categoryId', 'categories'), ('investmentId', 'investments')):
+        for field, target in TRANSACTION_LINKS:
             value = data.get(field)
-            if value and not load(db, uid, target + '/' + str(value)):
-                raise Problem('Référence introuvable : ' + field)
+            if value:
+                linked = load(db, uid, target + '/' + str(value))
+                if linked is None:
+                    raise Problem('Référence introuvable : ' + field)
+                if linked.get('archived') and not body().get('restore') and (
+                    not previous or previous.get(field) != value
+                    or any(previous.get(key) != data.get(key) for key in ('type', 'amount', 'date'))
+                ):
+                    raise Problem('Cette opération utilise un élément archivé.', 'archived', 409)
         kind = data['type']
         if kind in {'expense', 'income'}:
             if not data.get('fromAccountId') or not data.get('categoryId'):
@@ -689,12 +704,64 @@ def validate_links(db, uid, path, data, previous=None):
         account = load(db, uid, 'accounts/' + str(data.get('holdingAccountId')))
         if not account or not account.get('managedByInvestments'):
             raise Problem('Un compte support géré par les investissements est requis.')
+        if account.get('archived') and not data.get('archived'):
+            raise Problem('Réactivez d’abord le compte support.', 'archived', 409)
         if data.get('balance', 0) < 0:
             raise Problem('La valeur d’un actif ne peut pas être négative.')
         kind = data.get('investmentType', 'other')
         if kind not in category_ids(load(db, uid, 'user')) and not body().get('restore', False):
             if previous is None or previous.get('investmentType', 'other') != kind:
                 raise Problem('Catégorie d’investissement introuvable.')
+
+
+def validate_removed_transaction(db, uid, previous):
+    messages = {
+        'accounts': 'Cette transaction est liée à un compte archivé. Désarchivez-le avant de réessayer.',
+        'categories': 'Cette transaction est liée à une catégorie archivée. Désarchivez-la avant de réessayer.',
+        'investments': 'Cette transaction est liée à un actif archivé. Désarchivez-le avant de réessayer.',
+    }
+    for field, collection in TRANSACTION_LINKS:
+        value = previous.get(field)
+        if value:
+            linked = load(db, uid, f'{collection}/{value}')
+            if linked and linked.get('archived'):
+                raise Problem(messages[collection], 'archived', 409)
+
+
+def validate_removed_entity(db, uid, path, previous):
+    collection, entity_id = path.split('/')
+    if previous is None:
+        return
+    if collection == 'categories' and previous.get('name', '').lower() == 'others':
+        raise Problem('La catégorie Others est protégée.', 'in-use', 409)
+    fields = {'accounts': ['fromAccountId', 'toAccountId'],
+              'categories': ['categoryId'], 'investments': ['investmentId']}[collection]
+    reference_messages = {
+        'accounts': 'Ce compte est utilisé par des transactions. Modifiez le compte dans les transactions concernées avant de réessayer.',
+        'categories': 'Cette catégorie est utilisée par des transactions. Réaffectez les transactions concernées à une autre catégorie avant de réessayer.',
+        'investments': 'Cet actif est utilisé par des transactions. Modifiez l’actif dans les transactions concernées avant de réessayer.',
+    }
+    for field in fields:
+        if db.execute("SELECT 1 FROM documents WHERE user_id=%s AND collection='transactions' AND data @> %s LIMIT 1",
+                      (uid, Jsonb({field: entity_id}))).fetchone():
+            raise Problem(reference_messages[collection], 'in-use', 409)
+    if collection == 'accounts' and db.execute(
+        "SELECT 1 FROM documents WHERE user_id=%s AND collection='investments' AND data @> %s LIMIT 1",
+        (uid, Jsonb({'holdingAccountId': entity_id})),
+    ).fetchone():
+        raise Problem('Ce compte sert de support à des actifs. Changez leur compte support avant de réessayer.', 'in-use', 409)
+    if collection != 'categories' and cents(previous.get('balance')):
+        raise Problem('La suppression est possible uniquement si le solde est à zéro.', 'nonzero-balance', 409)
+    if collection != 'categories':
+        rows = db.execute("SELECT path,data,sealed_data FROM documents WHERE user_id=%s AND collection IN ('balanceEvents','annualReferences')", (uid,)).fetchall()
+        for row in rows:
+            entry = vault(db).decode(uid, row)
+            if entry.get('entityPath') != path:
+                continue
+            if row['path'].startswith('balanceEvents/') and entry.get('kind') == 'initial' and not cents(entry.get('amount')):
+                db.execute('DELETE FROM documents WHERE user_id=%s AND path=%s', (uid, row['path']))
+            else:
+                raise Problem('Cet élément a un historique de solde, même sans transaction liée. Archivez-le pour conserver cet historique.', 'in-use', 409)
 
 
 @app.post('/api/documents/commit')
@@ -749,16 +816,20 @@ def commit():
         else:
             raise Problem('Action inconnue.')
         investments_changed |= path.startswith('investments/')
+    # Check before other validations, so a failed balance reversal points to
+    # the archived reference rather than a secondary balance error.
+    for path, data in touched.items():
+        if path.startswith('transactions/') and data is None and originals[path]:
+            validate_removed_transaction(db, uid, originals[path])
     for path, data in touched.items():
         if data is not None:
             validate_links(db, uid, path, data, originals[path])
+            if path.startswith('investments/') and data.get('archived') and cents(data.get('balance')):
+                raise Problem('Le solde doit être nul pour archiver cet élément.', 'nonzero-balance', 409)
+            if path.startswith('categories/') and data.get('archived') and (originals[path] or data).get('name', '').lower() == 'others':
+                raise Problem('La catégorie Others est protégée.', 'in-use', 409)
         elif path.split('/')[0] in {'accounts', 'categories', 'investments'}:
-            fields = {'accounts': ['fromAccountId', 'toAccountId', 'holdingAccountId'],
-                      'categories': ['categoryId'], 'investments': ['investmentId']}[path.split('/')[0]]
-            for field in fields:
-                if db.execute('SELECT 1 FROM documents WHERE user_id=%s AND data @> %s LIMIT 1',
-                              (uid, Jsonb({field: path.split('/')[-1]}))).fetchone():
-                    raise Problem('Cet élément est encore utilisé.', 'in-use', 409)
+            validate_removed_entity(db, uid, path, originals[path])
     # Managed account values always derive from holdings, including CSV imports.
     account_rows = db.execute("SELECT path,data,sealed_data FROM documents WHERE user_id=%s AND collection='accounts'", (uid,)).fetchall()
     for row in account_rows:
@@ -766,7 +837,10 @@ def commit():
         if account.get('managedByInvestments'):
             if investments_changed or path in touched:
                 values = db.execute("SELECT path,data,sealed_data FROM documents WHERE user_id=%s AND collection='investments' AND data->>'holdingAccountId'=%s", (uid, path.split('/')[-1])).fetchall()
-                account['balance'] = money(sum((Decimal(str(vault(db).decode(uid, v).get('balance', 0))) for v in values), Decimal(0)))
+                holdings = [vault(db).decode(uid, value) for value in values]
+                if account.get('archived') and any(not asset.get('archived') for asset in holdings):
+                    raise Problem('Archivez d’abord les actifs de ce compte.', 'in-use', 409)
+                account['balance'] = money(sum((Decimal(str(asset.get('balance', 0))) for asset in holdings), Decimal(0)))
                 save(db, uid, path, account)
         elif path in touched:
             previous = originals[path]
@@ -779,6 +853,8 @@ def commit():
             if previous and previous.get('managedByInvestments'):
                 if db.execute("SELECT 1 FROM documents WHERE user_id=%s AND collection='investments' AND data->>'holdingAccountId'=%s LIMIT 1", (uid, path.split('/')[-1])).fetchone():
                     raise Problem('Ce compte détient encore des investissements.')
+        if account.get('archived') and cents(account.get('balance')):
+            raise Problem('Le solde doit être nul pour archiver cet élément.', 'nonzero-balance', 409)
     tx_changes = {}
     for path, value in touched.items():
         if path.startswith('transactions/'):

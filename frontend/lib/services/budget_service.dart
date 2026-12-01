@@ -543,12 +543,7 @@ class BudgetService {
     }
 
     batch.delete(txRef);
-    
-    try {
-      await batch.commit();
-    } catch (e) {
-      AppLogger.error('Transfer delete batch failed', error: e);
-    }
+    await batch.commit();
   }
 
   //
@@ -912,6 +907,7 @@ class BudgetService {
           ), // ex: 0xe87c (Material icon codePoint)
           'color': toInt(doc.data()['color']), // ex: 4283215696
           'type': doc.data()['type'], // 'income' | 'expense' | ...
+          'archived': doc.data()['archived'] == true,
         },
     };
   }
@@ -975,7 +971,8 @@ class BudgetService {
     final snapshot = await _accounts.get();
     return {
       for (var doc in snapshot.docs)
-        if (doc.data()['managedByInvestments'] != true)
+        if (doc.data()['managedByInvestments'] != true &&
+            doc.data()['archived'] != true)
           doc.id: doc.data()['name'] ?? 'Sans nom',
     };
   }

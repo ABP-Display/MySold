@@ -85,13 +85,16 @@ class _AddInvestmentDialogState extends State<AddInvestmentDialog> {
         .doc(userId)
         .collection('accounts');
     final accountsSnapshot = await accountsRef.get();
+    final old = widget.existingTransaction;
     final comptes = {
       for (final doc in accountsSnapshot.docs)
-        doc.id: (doc.data()['name'] ?? 'Sans nom').toString(),
+        if (doc.data()['archived'] != true || doc.id == old?.toAccountId)
+          doc.id: (doc.data()['name'] ?? 'Sans nom').toString(),
     };
     final manualAccounts = {
       for (final doc in accountsSnapshot.docs)
-        if (doc.data()['managedByInvestments'] != true)
+        if (doc.data()['managedByInvestments'] != true &&
+            (doc.data()['archived'] != true || doc.id == old?.fromAccountId))
           doc.id: (doc.data()['name'] ?? 'Sans nom').toString(),
     };
     final investmentsSnapshot = await DocumentStore.instance
@@ -99,16 +102,19 @@ class _AddInvestmentDialogState extends State<AddInvestmentDialog> {
         .doc(userId)
         .collection('investments')
         .get();
+    final available = investmentsSnapshot.docs.where(
+      (doc) => doc.data()['archived'] != true || doc.id == old?.investmentId,
+    );
     final investissements = {
-      for (final doc in investmentsSnapshot.docs)
+      for (final doc in available)
         doc.id: (doc.data()['name'] ?? 'Sans nom').toString(),
     };
     final investmentTypes = {
-      for (final doc in investmentsSnapshot.docs)
+      for (final doc in available)
         doc.id: (doc.data()['investmentType'] ?? 'other').toString(),
     };
     final investmentHoldingAccounts = {
-      for (final doc in investmentsSnapshot.docs)
+      for (final doc in available)
         if ((doc.data()['holdingAccountId'] ?? '').toString().isNotEmpty)
           doc.id: doc.data()['holdingAccountId'].toString(),
     };

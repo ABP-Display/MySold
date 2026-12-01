@@ -159,7 +159,9 @@ class _AddInvestmentPageState extends State<AddInvestmentPage> {
         child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
           stream: _accountsRef.snapshots(),
           builder: (context, snapshot) {
-            final accounts = snapshot.data?.docs ?? [];
+            final accounts = (snapshot.data?.docs ?? [])
+                .where((doc) => doc.data()['archived'] != true)
+                .toList();
             final accountIds = accounts.map((account) => account.id).toSet();
             if (_holdingAccountId != null &&
                 !accountIds.contains(_holdingAccountId)) {

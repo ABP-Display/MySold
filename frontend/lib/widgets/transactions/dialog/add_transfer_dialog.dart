@@ -85,22 +85,38 @@ class _AddTransferDialogState extends State<AddTransferDialog> {
   Future<void> _loadDropdownData() async {
     final userId = LocalAuth.instance.currentUser?.uid;
     if (userId == null) return;
-    final comptes = await context.read<UserDataProvider>().getManualAccounts();
+    final references = context.read<UserDataProvider>();
+    final comptes = {...await references.getManualAccounts()};
+    final old = _oldTransaction;
+    if (old != null) {
+      final allAccounts = await references.getAccounts();
+      for (final id in [
+        if (old.investmentId == null) old.fromAccountId,
+        old.toAccountId,
+      ]) {
+        if (id != null && allAccounts.containsKey(id)) {
+          comptes.putIfAbsent(id, () => allAccounts[id]!);
+        }
+      }
+    }
     final investmentsSnapshot = await DocumentStore.instance
         .collection('users')
         .doc(userId)
         .collection('investments')
         .get();
+    final available = investmentsSnapshot.docs.where(
+      (doc) => doc.data()['archived'] != true || doc.id == old?.investmentId,
+    );
     final investments = {
-      for (final doc in investmentsSnapshot.docs)
+      for (final doc in available)
         doc.id: (doc.data()['name'] ?? 'Sans nom').toString(),
     };
     final investmentTypes = {
-      for (final doc in investmentsSnapshot.docs)
+      for (final doc in available)
         doc.id: (doc.data()['investmentType'] ?? 'other').toString(),
     };
     final holdingAccounts = {
-      for (final doc in investmentsSnapshot.docs)
+      for (final doc in available)
         if ((doc.data()['holdingAccountId'] ?? '').toString().isNotEmpty)
           doc.id: doc.data()['holdingAccountId'].toString(),
     };

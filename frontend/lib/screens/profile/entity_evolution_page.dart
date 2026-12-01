@@ -304,7 +304,7 @@ class _EntityEvolutionPageState extends State<EntityEvolutionPage> {
               ),
               OutlinedButton.icon(
                 icon: const Icon(Icons.edit_outlined, size: 18),
-                onPressed: document?.exists == true
+                onPressed: document?.exists == true && data?['archived'] != true
                     ? () async {
                         await _edit(document!);
                         if (!mounted) return;

@@ -7,26 +7,31 @@ import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
 import 'package:provider/provider.dart';
 
-import 'package:mysold/services/budget_service.dart';
+import 'package:mysold/widgets/entity_lifecycle.dart';
 import 'package:mysold/l10n/app_localizations.dart';
 import 'package:mysold/models/investment_type.dart';
 import 'package:mysold/screens/profile/add_investment_page.dart';
 import 'package:mysold/providers/user_data_provider.dart';
 import 'package:mysold/screens/settings/currency_provider.dart';
 import 'package:mysold/screens/settings/privacy_provider.dart';
-import 'package:mysold/services/security_gate.dart';
 import 'investment_categories_page.dart';
 import 'investment_filter_dialog.dart';
 
 class InvestmentPage extends StatefulWidget {
   final String userId;
-  const InvestmentPage({super.key, required this.userId});
+  final bool showArchives;
+  const InvestmentPage({
+    super.key,
+    required this.userId,
+    this.showArchives = false,
+  });
 
   @override
   State<InvestmentPage> createState() => _InvestmentPageState();
 }
 
 class _InvestmentPageState extends State<InvestmentPage> {
+  bool get _showArchives => widget.showArchives;
   List<InvestmentTypeOption> _typeOptions = investmentTypeOptions;
   Set<String> _selectedTypes = {};
   late Stream<QuerySnapshot<Map<String, dynamic>>> _accountsStream,
@@ -118,69 +123,6 @@ class _InvestmentPageState extends State<InvestmentPage> {
     }
   }
 
-  Future<void> _confirmDelete(_InvestmentViewModel investment) async {
-    final isUsed = await BudgetService(
-      userId: widget.userId,
-    ).isInvestmentInUse(investment.id);
-    if (!mounted) return;
-
-    if (isUsed) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            context.tr(
-              'Cet investissement est utilise ou possede encore un solde.',
-            ),
-          ),
-        ),
-      );
-      return;
-    }
-
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) {
-        return AlertDialog(
-          title: Text(context.tr('Supprimer l investissement')),
-          content: Text(
-            context.trParams(
-              'Supprimer « {name} » ? Les transactions existantes ne seront pas supprimées.',
-              {'name': investment.name},
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: Text(context.tr('Annuler')),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: Text(
-                context.tr('Supprimer'),
-                style: const TextStyle(color: Colors.redAccent),
-              ),
-            ),
-          ],
-        );
-      },
-    );
-
-    if (confirmed != true) return;
-
-    final authorized = await SecurityGate.requestPin(
-      context,
-      title: context.tr('Suppression protegee'),
-      message: context.tr(
-        'Confirmez votre PIN avant de supprimer cet investissement.',
-      ),
-    );
-    if (!authorized || !mounted) return;
-
-    await _investmentsRef.doc(investment.id).delete();
-    if (!mounted) return;
-    context.read<UserDataProvider>().invalidateReferences();
-  }
-
   @override
   Widget build(BuildContext context) {
     final currency = context.watch<CurrencyProvider>().currency;
@@ -189,37 +131,46 @@ class _InvestmentPageState extends State<InvestmentPage> {
     return Scaffold(
       appBar: appPageBar(
         context,
-        title: Text(context.tr('Gestion des investissements')),
+        title: Text(_showArchives ? 'Archives' : 'Gestion des investissements'),
+        actions: [
+          if (!_showArchives)
+            entityArchiveButton(
+              context,
+              (_) => InvestmentPage(userId: widget.userId, showArchives: true),
+            ),
+        ],
       ),
       floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
-      floatingActionButton: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            FloatingActionButton(
-              key: const ValueKey('investment-filter'),
-              heroTag: 'investment-filter',
-              tooltip: context.tr('Filtres'),
-              onPressed: _openFilter,
-              child: Badge(
-                isLabelVisible: _selectedTypes.isNotEmpty,
-                label: Text('${_selectedTypes.length}'),
-                child: Icon(
-                  _selectedTypes.isEmpty
-                      ? Icons.filter_list
-                      : Icons.filter_list_alt,
-                ),
+      floatingActionButton: _showArchives
+          ? null
+          : Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  FloatingActionButton(
+                    key: const ValueKey('investment-filter'),
+                    heroTag: 'investment-filter',
+                    tooltip: context.tr('Filtres'),
+                    onPressed: _openFilter,
+                    child: Badge(
+                      isLabelVisible: _selectedTypes.isNotEmpty,
+                      label: Text('${_selectedTypes.length}'),
+                      child: Icon(
+                        _selectedTypes.isEmpty
+                            ? Icons.filter_list
+                            : Icons.filter_list_alt,
+                      ),
+                    ),
+                  ),
+                  FloatingActionButton.extended(
+                    onPressed: () => _openAddInvestment(),
+                    icon: const Icon(Icons.add),
+                    label: Text(context.tr('Actif')),
+                  ),
+                ],
               ),
             ),
-            FloatingActionButton.extended(
-              onPressed: () => _openAddInvestment(),
-              icon: const Icon(Icons.add),
-              label: Text(context.tr('Actif')),
-            ),
-          ],
-        ),
-      ),
       body: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
         stream: _accountsStream,
         builder: (context, accountSnapshot) {
@@ -245,6 +196,8 @@ class _InvestmentPageState extends State<InvestmentPage> {
                 return _InvestmentViewModel.fromFirestore(doc, accounts);
               }).toList()..sort((a, b) => b.balance.compareTo(a.balance));
               final filtered = investments.where((investment) {
+                if (investment.archived != _showArchives) return false;
+                if (_showArchives) return true;
                 return _selectedTypes.isEmpty ||
                     _selectedTypes.contains(
                       investmentTypeOption(
@@ -265,16 +218,18 @@ class _InvestmentPageState extends State<InvestmentPage> {
                   dragStartBehavior: DragStartBehavior.down,
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
                   children: [
-                    _buildHeader(
-                      count: filtered.length,
-                      total: filteredTotal,
-                      currency: currency,
-                      privacy: privacy,
-                      usedTypes: investments
-                          .map((i) => i.investmentType)
-                          .toSet(),
-                    ),
-                    const SizedBox(height: 16),
+                    if (!_showArchives) ...[
+                      _buildHeader(
+                        count: filtered.length,
+                        total: filteredTotal,
+                        currency: currency,
+                        privacy: privacy,
+                        usedTypes: investments
+                            .map((i) => i.investmentType)
+                            .toSet(),
+                      ),
+                      const SizedBox(height: 16),
+                    ],
                     if (filtered.isEmpty) _buildEmptyState(),
                     ...filtered.map(
                       (investment) => Padding(
@@ -398,13 +353,38 @@ class _InvestmentPageState extends State<InvestmentPage> {
         if (mounted) setState(() {});
       },
       menu: EntityActionsMenu(
-        onEdit: () => _openAddInvestment(doc: investment.snapshot),
-        onDelete: () => _confirmDelete(investment),
+        onEdit: investment.archived
+            ? null
+            : () => _openAddInvestment(doc: investment.snapshot),
+        onArchive: investment.archived
+            ? null
+            : () => changeEntityLifecycle(
+                context,
+                reference: _investmentsRef.doc(investment.id),
+                name: investment.name,
+                action: EntityAction.archive,
+              ),
+        onRestore: !investment.archived
+            ? null
+            : () => changeEntityLifecycle(
+                context,
+                reference: _investmentsRef.doc(investment.id),
+                name: investment.name,
+                action: EntityAction.restore,
+              ),
+        onDelete: () => changeEntityLifecycle(
+          context,
+          reference: _investmentsRef.doc(investment.id),
+          name: investment.name,
+          action: EntityAction.delete,
+        ),
       ),
     );
   }
 
   Widget _buildEmptyState() {
+    if (_showArchives)
+      return Center(child: Text(context.tr('Aucun élément archivé')));
     final isFiltered = _selectedTypes.isNotEmpty;
     return Padding(
       padding: EdgeInsets.fromLTRB(28, 28, 28, 28),
@@ -472,6 +452,7 @@ class _InvestmentViewModel {
   final String investmentType;
   final double balance;
   final String holdingAccountName;
+  final bool archived;
   final DocumentSnapshot? snapshot;
 
   InvestmentTypeOption get typeOption => investmentTypeOption(investmentType);
@@ -483,6 +464,7 @@ class _InvestmentViewModel {
     required this.investmentType,
     required this.balance,
     required this.holdingAccountName,
+    required this.archived,
     this.snapshot,
   });
 
@@ -500,6 +482,7 @@ class _InvestmentViewModel {
       investmentType: (data['investmentType'] ?? 'other').toString(),
       balance: (data['balance'] ?? 0).toDouble(),
       holdingAccountName: accounts[holdingAccountId] ?? 'Compte non defini',
+      archived: data['archived'] == true,
       snapshot: doc,
     );
   }

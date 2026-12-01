@@ -76,6 +76,7 @@ AppBar appPageBar(
   BuildContext context, {
   required Text title,
   Widget? leading,
+  List<Widget>? actions,
   PreferredSizeWidget? bottom,
   Color? backgroundColor,
   bool translateTitle = true,
@@ -84,6 +85,7 @@ AppBar appPageBar(
       ? context.tr(title.data ?? '')
       : title.data ?? '';
   final style = AppDesign.pageTitle(context);
+  final actionsInset = (actions?.isNotEmpty ?? false) ? 12.0 : 0.0;
   final measurement =
       TextPainter(
         text: TextSpan(text: label, style: style),
@@ -91,15 +93,19 @@ AppBar appPageBar(
         textScaler: MediaQuery.textScalerOf(context),
         locale: Localizations.maybeLocaleOf(context),
       )..layout(
-        maxWidth: (MediaQuery.sizeOf(context).width - 88).clamp(
-          1,
-          double.infinity,
-        ),
+        maxWidth:
+            (MediaQuery.sizeOf(context).width -
+                    88 -
+                    48 * (actions?.length ?? 0) -
+                    actionsInset)
+                .clamp(1, double.infinity),
       );
   final height = (measurement.height + 24).clamp(76.0, double.infinity);
   measurement.dispose();
   return AppBar(
     leading: leading,
+    actions: actions,
+    actionsPadding: EdgeInsetsDirectional.only(end: actionsInset),
     title: Semantics(
       header: true,
       child: Text(
@@ -119,6 +125,15 @@ AppBar appPageBar(
     backgroundColor: backgroundColor,
   );
 }
+
+Widget entityArchiveButton(BuildContext context, WidgetBuilder builder) =>
+    IconButton(
+      tooltip: context.tr('Archives'),
+      icon: const Icon(Icons.inventory_2_outlined),
+      onPressed: () => Navigator.of(
+        context,
+      ).push<void>(MaterialPageRoute<void>(builder: builder)),
+    );
 
 /// Page headings share the same size on phones and desktop.
 class PageIntro extends StatelessWidget {

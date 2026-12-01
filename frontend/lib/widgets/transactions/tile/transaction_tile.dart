@@ -1,16 +1,14 @@
 import 'package:mysold/widgets/app_design.dart';
-import 'package:mysold/data/local_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
-import 'package:mysold/services/budget_service.dart';
 import 'package:mysold/l10n/app_localizations.dart';
 import 'package:mysold/models/transaction_model.dart';
-import 'package:mysold/providers/user_data_provider.dart';
 import 'package:mysold/screens/settings/currency_provider.dart';
 import 'package:mysold/screens/settings/privacy_provider.dart';
 import 'package:mysold/widgets/transactions/dialog/add_transaction_dialog.dart';
+import 'package:mysold/widgets/transactions/dialog/transaction_delete_dialog.dart';
 
 class TransactionTile extends StatelessWidget {
   final TransactionModel t;
@@ -157,37 +155,11 @@ class TransactionTile extends StatelessWidget {
     );
   }
 
-  void _confirmDelete(BuildContext context) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(context.tr('Supprimer')),
-        content: Text(
-          context.tr('Voulez-vous vraiment supprimer cette transaction ?'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: Text(context.tr('Annuler')),
-          ),
-          TextButton(
-            onPressed: () async {
-              Navigator.of(ctx).pop();
-              if (t.id != null) {
-                final userId = LocalAuth.instance.currentUser?.uid;
-                if (userId == null) return;
-                await BudgetService(userId: userId).deleteTransaction(t);
-                context.read<UserDataProvider>().markFinancialDataChanged();
-                onChanged();
-              }
-            },
-            child: Text(
-              context.tr('Supprimer'),
-              style: const TextStyle(color: Colors.red),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  Future<void> _confirmDelete(BuildContext context) =>
+      confirmTransactionDeletion(
+        context,
+        confirmation: 'Voulez-vous vraiment supprimer cette transaction ?',
+        delete: (service) => service.deleteTransaction(t),
+        onChanged: onChanged,
+      );
 }

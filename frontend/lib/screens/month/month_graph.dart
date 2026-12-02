@@ -28,6 +28,7 @@ class MonthGraph extends StatefulWidget {
   final Map<String, String> investmentTypes;
   final List<InvestmentTypeOption> investmentCategories;
   final String type;
+  final String? currencySymbol;
   const MonthGraph({
     super.key,
     required this.month,
@@ -36,6 +37,7 @@ class MonthGraph extends StatefulWidget {
     required this.accountIds,
     required this.investmentIds,
     required this.type,
+    this.currencySymbol,
     this.investmentTypes = const {},
     this.investmentCategories = investmentTypeOptions,
   });
@@ -154,7 +156,7 @@ class _MonthGraphState extends State<MonthGraph> {
       symbol: '',
       decimalDigits: 2,
     ).format(cents / 100).trim();
-    return '$value ${context.read<CurrencyProvider>().currency}';
+    return '$value ${widget.currencySymbol ?? context.read<CurrencyProvider>().currency}';
   }
 
   List<_Slice> _slices(BuildContext context) {
@@ -295,7 +297,9 @@ class _MonthGraphState extends State<MonthGraph> {
                     accounts: widget.accountIds,
                     investments: widget.investmentIds,
                     money: (cents) => _money(context, cents),
-                    currency: context.read<CurrencyProvider>().currency,
+                    currency:
+                        widget.currencySymbol ??
+                        context.read<CurrencyProvider>().currency,
                   ),
                   _ => _vertical(context, _slices(context)),
                 },

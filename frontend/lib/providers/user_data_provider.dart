@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:mysold/data/bounded_async_cache.dart';
 import 'package:mysold/data/document_store.dart';
+import 'package:mysold/models/shared_operation_account.dart';
 import 'package:mysold/models/transaction_model.dart';
 import 'package:mysold/models/investment_type.dart';
 
 import 'package:mysold/services/budget_service.dart';
+import 'package:mysold/services/shared_accounts_service.dart';
 
 class UserDataProvider extends ChangeNotifier {
   static const Duration _cacheDuration = Duration(minutes: 5);
@@ -28,6 +30,24 @@ class UserDataProvider extends ChangeNotifier {
         List<TransactionModel>
       >(capacity: 6);
   int? _transactionGeneration;
+  final _sharedMonths =
+      BoundedAsyncCache<({String user, DateTime month}), SharedMonth>(
+        capacity: 6,
+      );
+
+  Future<SharedMonth> getSharedMonth(DateTime date, {bool refresh = false}) {
+    final uid = _userId;
+    if (uid == null) {
+      return Future.value((
+        accounts: const <SharedOperationAccount>[],
+        entries: const <TransactionModel>[],
+      ));
+    }
+    final month = DateTime(date.year, date.month);
+    final key = (user: uid, month: month);
+    if (refresh) _sharedMonths.remove(key);
+    return _sharedMonths.load(key, () => SharedAccountsService.month(month));
+  }
 
   void _syncTransactionCache() {
     final generation = DocumentStore.instance.generation;
@@ -91,6 +111,7 @@ class UserDataProvider extends ChangeNotifier {
 
     _userId = userId;
     _monthTransactions.clear();
+    _sharedMonths.clear();
     _financialDataVersion++;
     _referenceDataVersion++;
     _lastReferenceLoad = null;
@@ -214,6 +235,7 @@ class UserDataProvider extends ChangeNotifier {
 
   void markFinancialDataChanged() {
     _monthTransactions.clear();
+    _sharedMonths.clear();
     _financialDataVersion++;
     _notifySafely();
   }

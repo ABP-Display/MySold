@@ -65,6 +65,211 @@ class ApiTests(unittest.TestCase):
         anonymous = app.test_client()
         self.assertEqual(anonymous.post('/api/documents/get', headers=HEADERS, json={'path': self.path('user')}).status_code, 401)
         self.assertEqual(self.other.post('/api/documents/get', headers=HEADERS, json={'path': self.path('user')}).status_code, 403)
+
+    def test_shared_account_permissions_invitation_and_balances(self):
+        def shared(action, client=None, **data):
+            return (client or self.client).post('/api/shared/accounts', headers=HEADERS,
+                json={'action': action, **data})
+
+        def call(action, client=None, **data):
+            response = shared(action, client, **data)
+            self.assertEqual(response.status_code, 200, response.json)
+            return response.json
+
+        account = call('create', name='Household', currencyCode='EUR')['id']
+        second = call('create', name='Private shared ledger', currencyCode='EUR')['id']
+        self.assertEqual(shared('detail', self.other, accountId=account).status_code, 403)
+        self.assertEqual(shared('detail', app.test_client(), accountId=account).status_code, 401)
+        token = call('invite', accountId=account, role='reader')['token']
+        call('claim', self.other, token=token)
+        self.assertEqual(shared('claim', self.other, token=token).status_code, 409)
+        self.assertEqual(shared('detail', self.other, accountId=account).status_code, 403)
+        pending = call('detail', accountId=account)['pending'][0]
+        self.assertEqual(shared('approve', accountId=second, invitationId=pending['id']).status_code, 404)
+        call('approve', accountId=account, invitationId=pending['id'])
+        self.assertEqual(shared('claim', self.other, token=token).status_code, 404)
+        details = call('detail', self.other, accountId=account)
+        self.assertEqual(details['account']['role'], 'reader')
+        self.assertEqual(details['members'], [])
+        self.assertEqual([a['id'] for a in call('list', self.other)['accounts']], [account])
+        self.assertEqual(shared('detail', self.other, accountId=second).status_code, 403)
+        entry = dict(accountId=account, kind='expense', amountCents=4000,
+                     date='2026-12-01', description='Groceries', requestId=secrets.token_hex(16))
+        self.assertEqual(shared('save-entry', self.other, **entry).status_code, 403)
+        self.assertEqual(shared('invite', self.other, accountId=account, role='editor').status_code, 403)
+        call('revoke', accountId=account, memberId=self.other_uid)
+        self.assertEqual(shared('detail', self.other, accountId=account).status_code, 403)
+        self.assertEqual(shared('account-month', self.other, accountId=account,
+                                year=2026, month=12, actorId='1'*24).status_code, 403)
+        token = call('invite', accountId=account, role='editor')['token']
+        call('claim', self.other, token=token)
+        call('approve', accountId=account, invitationId=call('detail', accountId=account)['pending'][0]['id'])
+        call('save-entry', self.other, **entry)
+        call('save-entry', self.other, **entry)
+        self.assertEqual(call('detail', accountId=account)['account']['balanceCents'], -4000)
+        self.assertEqual(shared('archive', accountId=account).status_code, 409)
+        self.assertEqual(shared('delete-entry', accountId=second, entryId=entry['requestId']).status_code, 404)
+        call('save-entry', self.other, **dict(entry, entryId=entry['requestId'], amountCents=4500))
+        self.assertEqual(call('detail', accountId=account)['account']['balanceCents'], -4500)
+        self.assertEqual(shared('revoke', self.other, accountId=account, memberId=self.uid).status_code, 403)
+        call('transfer-owner', accountId=account, memberId=self.other_uid)
+        self.assertEqual(call('detail', self.other, accountId=account)['account']['role'], 'owner')
+        call('revoke', self.other, accountId=account, memberId=self.uid)
+        self.assertEqual(shared('detail', accountId=account).status_code, 403)
+        self.assertEqual(len(call('detail', self.other, accountId=account, year=2026)['entries']), 1)
+        call('delete-entry', self.other, accountId=account, entryId=entry['requestId'])
+        self.assertEqual(shared('delete', self.other, accountId=account).status_code, 409)
+        call('archive', self.other, accountId=account)
+        self.assertEqual(shared('save-entry', self.other, **entry).status_code, 409)
+        self.assertEqual(shared('update-info', self.other, accountId=account, name='New').status_code, 409)
+
+    def test_shared_month_only_lists_visible_accounts_and_selected_dates(self):
+        def call(action, client=None, **data):
+            response = (client or self.client).post('/api/shared/accounts', headers=HEADERS,
+                json={'action': action, **data})
+            self.assertEqual(response.status_code, 200, response.json)
+            return response.json
+
+        account = call('create', name='Household', currencyCode='EUR')['id']
+        other_account = call('create', name='Not shared with the guest', currencyCode='USD')['id']
+        for account_id, date, label in [
+            (account, '2026-11-30', 'Previous month'),
+            (account, '2026-12-01', 'Visible'),
+            (account, '2027-01-01', 'Next month'),
+            (other_account, '2026-12-01', 'Private'),
+        ]:
+            call('save-entry', accountId=account_id, kind='expense', amountCents=125,
+                 requestId=secrets.token_hex(16), date=date, description=label)
+        call('claim', self.other, token=call('invite', accountId=account, role='reader')['token'])
+        self.assertEqual(call('month', self.other, year=2026, month=12), {'accounts': [], 'entries': []})
+        call('approve', accountId=account, invitationId=call('detail', accountId=account)['pending'][0]['id'])
+        result = call('month', self.other, year=2026, month=12)
+        self.assertEqual([(a['id'], a['role']) for a in result['accounts']], [(account, 'reader')])
+        self.assertEqual([entry['amountCents'] for entry in result['entries']], [125])
+        self.assertEqual(result['entries'][0]['description'], '')
+        call('revoke', accountId=account, memberId=self.other_uid)
+        self.assertEqual(call('month', self.other, year=2026, month=12), {'accounts': [], 'entries': []})
+
+    def test_shared_opening_balance_is_not_a_transaction(self):
+        def call(action, **data):
+            return self.client.post('/api/shared/accounts', headers=HEADERS,
+                json={'action': action, **data})
+
+        for invalid in [True, 1.5, '1200', 100_000_000_001, -100_000_000_001]:
+            self.assertEqual(call('create', name='Household', currencyCode='EUR',
+                                  openingBalanceCents=invalid).status_code, 400)
+        for opening in [120_045, -2_915, 0]:
+            created = call('create', name='Household', currencyCode='EUR',
+                           description='  Existing joint account  ', openingBalanceCents=opening)
+            self.assertEqual(created.status_code, 200, created.json)
+            account_id = created.json['id']
+            detail = call('detail', accountId=account_id, year=2026).json
+            self.assertEqual(detail['account']['description'], 'Existing joint account')
+            self.assertEqual(detail['account']['openingBalanceCents'], opening)
+            self.assertEqual(detail['account']['balanceCents'], opening)
+            self.assertEqual(detail['entries'], [])
+            entry_id = secrets.token_hex(16)
+            self.assertEqual(call('save-entry', accountId=account_id, requestId=entry_id,
+                                  kind='income', amountCents=250, date='2026-12-01').status_code, 200)
+            detail = call('detail', accountId=account_id, year=2026).json
+            self.assertEqual(detail['account']['balanceCents'], opening + 250)
+            self.assertEqual(detail['account']['openingBalanceCents'], opening)
+            self.assertEqual(len(detail['entries']), 1)
+
+    def test_shared_reporting_roles_and_per_member_private_fields(self):
+        def result(client, action, **data):
+            return client.post('/api/shared/accounts', headers=HEADERS,
+                json={'action': action, **data})
+
+        def call(client, action, **data):
+            response = result(client, action, **data)
+            self.assertEqual(response.status_code, 200, response.json)
+            return response.json
+
+        owner, guest = self.client, self.other
+        self.assertEqual(self.commit([self.operation('user', {'firstName': 'Alice'}, 'update'),
+                                      self.operation('categories/owner', {'name': 'Alice private', 'type': 'expense'})]).status_code, 200)
+        self.assertEqual(self.commit([
+            dict(path=self.path('user', self.other_uid), action='update', data={'firstName': 'Bob'}),
+            dict(path=self.path('categories/guest', self.other_uid), action='set',
+                 data={'name': 'Bob private', 'type': 'expense'}),
+        ], client=guest).status_code, 200)
+        scope = {'accountId': call(owner, 'create', name='House', currencyCode='EUR')['id']}
+        self.assertEqual(result(guest, 'account-month', year=2026, month=12, **scope).status_code, 403)
+        call(guest, 'claim', token=call(owner, 'invite', role='editor', **scope)['token'])
+        invite = call(owner, 'detail', **scope)['pending'][0]['id']
+        call(owner, 'approve', invitationId=invite, **scope)
+
+        a = dict(kind='expense', date='2026-12-05', amountCents=4500, description='private Alice',
+                 categoryId='owner', **scope)
+        a_id = secrets.token_hex(16)
+        call(owner, 'save-entry', requestId=a_id, **a)
+        call(guest, 'save-entry', requestId=secrets.token_hex(16), kind='income',
+             date='2026-12-08', amountCents=8100, **scope)
+        call(guest, 'save-entry', **dict(a, entryId=a_id, amountCents=4600,
+                                        description='private Bob', categoryId='guest'))
+        self.assertEqual(result(guest, 'save-entry', **dict(a, entryId=a_id)).status_code, 400)
+        for client, category, note in [(owner, 'owner', 'private Alice'), (guest, 'guest', 'private Bob')]:
+            month = call(client, 'month', year=2026, month=12)
+            entry = next(e for e in month['entries'] if e['id'] == a_id)
+            self.assertEqual((entry['categoryId'], entry['description'], entry['actorName']), (category, note, 'Alice'))
+            detail = call(client, 'detail', year=2026, **scope)
+            self.assertEqual(detail['account']['balanceCents'], 3500)
+            self.assertTrue(all('description' not in e and 'categoryId' not in e for e in detail['entries']))
+            self.assertEqual({row['actorName']: (row['incomeCents'], row['expenseCents']) for row in detail['totals']},
+                             {'Alice': (0, 4600), 'Bob': (8100, 0)})
+            for row in detail['totals']:
+                for field in ('incomeCents', 'expenseCents'):
+                    self.assertEqual(row['monthly'][field], [0]*11 + [row[field]])
+            if client is owner:
+                self.assertEqual({m['actorId'] for m in detail['members']},
+                                 {r['actorId'] for r in detail['totals']})
+        self.assertEqual(call(owner, 'detail', year=2025, **scope)['totals'], [])
+        self.assertEqual(result(guest, 'update-info', name='Intruder', **scope).status_code, 403)
+        call(owner, 'update-info', name='Maison', description='Visible to members', **scope)
+        renamed = call(guest, 'detail', year=2026, **scope)['account']
+        self.assertEqual((renamed['name'], renamed['description'], renamed['balanceCents']),
+                         ('Maison', 'Visible to members', 3500))
+        self.assertEqual(result(guest, 'set-role', memberId=self.uid, role='reader', **scope).status_code, 403)
+        call(owner, 'set-role', memberId=self.other_uid, role='reader', **scope)
+        self.assertEqual(result(guest, 'save-entry', **dict(a, entryId=a_id)).status_code, 403)
+        old_rows = call(guest, 'account-month', year=2026, month=12, **scope)['entries']
+        self.assertEqual(len(old_rows), 2)
+        for r in old_rows:
+            scoped = call(guest, 'account-month', year=2026, month=12, actorId=r['actorId'], **scope)
+            self.assertEqual(scoped['entries'], [r])
+        self.assertTrue(all(not r['sharedDescription'] and 'categoryId' not in r and
+                            'description' not in r for r in old_rows))
+        new_id = secrets.token_hex(16)
+        call(owner, 'save-entry', requestId=new_id, kind='expense', amountCents=1200,
+             date='2026-11-30', sharedDescription='Électricité', categoryId='owner', **scope)
+        for client in (owner, guest):
+            selected = call(client, 'account-month', year=2026, month=11, **scope)['entries']
+            self.assertEqual([(r['id'], r['actorName'], r['sharedDescription']) for r in selected],
+                             [(new_id, 'Alice', 'Électricité')])
+            self.assertEqual(call(client, 'month', year=2026, month=11)['entries'][0]['description'],
+                             'Électricité')
+            self.assertEqual(call(client, 'detail', year=2026, includeEntries=False, **scope)['entries'], [])
+        from shared_accounts import shared_scope
+        with connect() as db, shared_scope(db, self.other_uid):
+            private_rows = db.execute('SELECT user_id FROM shared_entry_private WHERE entry_id=%s', (a_id,)).fetchall()
+            self.assertEqual(private_rows, [{'user_id': self.other_uid}])
+
+    def test_shared_database_role_only_reads_memberships(self):
+        from shared_accounts import shared_scope
+
+        account = self.client.post('/api/shared/accounts', headers=HEADERS,
+            json={'action': 'create', 'name': 'Household', 'currencyCode': 'EUR'}).json['id']
+        with connect() as db, shared_scope(db, self.other_uid):
+            self.assertEqual(db.execute('SELECT id FROM shared_accounts WHERE id=%s', (account,)).fetchall(), [])
+            permission = db.execute("SELECT has_table_privilege(current_user, 'documents', 'SELECT') AS allowed").fetchone()
+            self.assertFalse(permission['allowed'])
+            for column in ('account_id', 'entry_id', 'user_id'):
+                self.assertFalse(db.execute("SELECT has_column_privilege(current_user, 'shared_entry_private', %s, 'UPDATE') AS allowed",
+                                            (column,)).fetchone()['allowed'])
+        with connect() as db:
+            row = db.execute('SELECT * FROM shared_accounts WHERE id=%s', (account,)).fetchone()
+            self.assertNotIn(b'Household', bytes(row['sealed_data']))
         self.assertEqual(self.other.post('/api/documents/commit', headers=HEADERS, json={
             'requestId': secrets.token_hex(16), 'operations': [self.operation('user', {'firstName': 'Stolen'})],
         }).status_code, 403)

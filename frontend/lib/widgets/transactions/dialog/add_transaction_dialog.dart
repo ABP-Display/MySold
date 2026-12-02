@@ -1,13 +1,17 @@
 import 'package:mysold/widgets/app_select_field.dart';
 import 'package:mysold/widgets/app_design.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:mysold/data/local_auth.dart';
+import 'package:mysold/data/document_store.dart';
 
 import 'package:mysold/screens/settings/currency_provider.dart';
 import 'package:mysold/models/transaction_model.dart';
+import 'package:mysold/models/shared_operation_account.dart';
 import 'package:mysold/services/budget_service.dart';
+import 'package:mysold/services/shared_accounts_service.dart';
 import 'package:mysold/l10n/app_localizations.dart';
 import 'package:mysold/providers/user_data_provider.dart';
 
@@ -54,6 +58,15 @@ class _AddTransactionDialogState extends State<AddTransactionDialog> {
   String? _categorieId;
 
   Map<String, String> _comptes = {};
+  Map<String, SharedOperationAccount> _sharedAccounts = {};
+  SharedOperationAccount? get _shared => _sharedAccounts[_compteId];
+  late final String _requestId = newDocumentId();
+  late final Future<List<SharedOperationAccount>> _availableShared =
+      SharedAccountsService.operationAccounts().then(
+        (accounts) => accounts,
+        onError: (Object _) => const <SharedOperationAccount>[],
+      );
+  int _loadVersion = 0;
   Map<String, Map<String, dynamic>> _categories = {};
   bool _isSaving = false;
 
@@ -68,7 +81,9 @@ class _AddTransactionDialogState extends State<AddTransactionDialog> {
     if (widget.existingTransaction != null) {
       final t = widget.existingTransaction!;
       _amountCtrl.text = t.amount.toStringAsFixed(2);
-      _descCtrl.text = t.description;
+      _descCtrl.text = t.sharedAccount == null
+          ? t.description
+          : t.sharedDescription ?? '';
       _selectedDate = t.date;
       _compteId = t.fromAccountId;
       _categorieId = t.categoryId;
@@ -83,9 +98,16 @@ class _AddTransactionDialogState extends State<AddTransactionDialog> {
 
     final references = context.read<UserDataProvider>();
     final old = widget.existingTransaction;
-    final comptes = {...await references.getManualAccounts()};
+    final version = ++_loadVersion;
+    final oldShared = old?.sharedAccount;
+    final sharedFuture = old == null ? _availableShared : null;
+    final comptes = oldShared == null
+        ? {...await references.getManualAccounts()}
+        : <String, String>{};
     final oldAccount = old?.fromAccountId;
-    if (oldAccount != null && !comptes.containsKey(oldAccount)) {
+    if (oldShared == null &&
+        oldAccount != null &&
+        !comptes.containsKey(oldAccount)) {
       final allAccounts = await references.getAccounts();
       if (allAccounts.containsKey(oldAccount)) {
         comptes[oldAccount] = allAccounts[oldAccount]!;
@@ -97,14 +119,24 @@ class _AddTransactionDialogState extends State<AddTransactionDialog> {
           entry.key: entry.value,
     };
 
-    if (!mounted) return;
+    final shared = await sharedFuture ?? const <SharedOperationAccount>[];
+    if (!mounted || version != _loadVersion) return;
     setState(() {
-      _comptes = comptes;
+      _sharedAccounts = {
+        if (oldShared != null) oldShared.selectionKey: oldShared,
+        for (final account in shared)
+          if (account.canWrite) account.selectionKey: account,
+      };
+      _comptes = {
+        ...comptes,
+        for (final account in _sharedAccounts.values)
+          account.selectionKey: account.name,
+      };
       _categories = categories;
-      _compteId ??= comptes.keys.firstOrNull;
-      _categorieId = categories.containsKey(_categorieId)
-          ? _categorieId
-          : categories.keys.firstOrNull;
+      _compteId ??= _comptes.keys.firstOrNull;
+      if (!categories.containsKey(_categorieId)) {
+        _categorieId = _shared != null ? '' : categories.keys.firstOrNull;
+      }
     });
   }
 
@@ -119,8 +151,9 @@ class _AddTransactionDialogState extends State<AddTransactionDialog> {
   }
 
   void _save() async {
-    if (!_formKey.currentState!.validate()) return;
-    if (_compteId == null || _categorieId == null) {
+    if (_isSaving || !_formKey.currentState!.validate()) return;
+    final shared = _shared;
+    if (_compteId == null || (shared == null && _categorieId == null)) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -134,7 +167,7 @@ class _AddTransactionDialogState extends State<AddTransactionDialog> {
     setState(() => _isSaving = true);
 
     final montant = _parseMoney(_amountCtrl.text);
-    if (montant <= 0) {
+    if (!montant.isFinite || montant <= 0) {
       setState(() => _isSaving = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -161,14 +194,14 @@ class _AddTransactionDialogState extends State<AddTransactionDialog> {
         description: _descCtrl.text.trim().toUpperCase(),
         type: _type,
         fromAccountId: _compteId,
-        categoryId: (_type == 'income' || _type == 'expense')
-            ? _categorieId
-            : null,
+        categoryId: _categorieId == '' ? null : _categorieId,
         toAccountId: null,
         investmentId: null,
       );
 
-      if (widget.existingTransaction == null) {
+      if (shared != null) {
+        await SharedAccountsService.saveEntry(shared, t, requestId: _requestId);
+      } else if (widget.existingTransaction == null) {
         await service.addTransaction(t);
       } else {
         await service.updateTransaction(widget.existingTransaction!, t);
@@ -181,7 +214,7 @@ class _AddTransactionDialogState extends State<AddTransactionDialog> {
       if (mounted) {
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(SnackBar(content: Text(_errorMessage(e))));
+        ).showSnackBar(SnackBar(content: Text(context.tr(_errorMessage(e)))));
       }
     } finally {
       if (mounted) setState(() => _isSaving = false);
@@ -201,7 +234,8 @@ class _AddTransactionDialogState extends State<AddTransactionDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final currency = Provider.of<CurrencyProvider>(context).currency;
+    final personalCurrency = context.watch<CurrencyProvider>().currency;
+    final currency = _shared?.currencyCode ?? personalCurrency;
     final isEditing = widget.existingTransaction != null;
 
     // Si aucune catégorie encore sélectionnée → on cherche "Others"
@@ -285,8 +319,15 @@ class _AddTransactionDialogState extends State<AddTransactionDialog> {
                         TextFormField(
                           controller: _descCtrl,
                           textCapitalization: TextCapitalization.characters,
+                          maxLength: _shared == null ? null : 240,
+                          maxLengthEnforcement: MaxLengthEnforcement.enforced,
                           decoration: InputDecoration(
-                            labelText: context.tr('Description'),
+                            counterText: _shared == null ? null : '',
+                            labelText: context.tr(
+                              _shared == null
+                                  ? 'Description'
+                                  : 'Description partagée',
+                            ),
                             prefixIcon: const Icon(Icons.description),
                           ),
                         ),
@@ -312,30 +353,45 @@ class _AddTransactionDialogState extends State<AddTransactionDialog> {
                               .map(
                                 (e) => AppSelectOption(
                                   value: e.key,
-                                  label: e.value,
+                                  label: _sharedAccounts.containsKey(e.key)
+                                      ? '${e.value} · ${context.tr('Partagé')}'
+                                      : e.value,
                                 ),
                               )
                               .toList(),
-                          onChanged: (v) => setState(() => _compteId = v),
+                          onChanged: (v) => setState(() {
+                            _compteId = v;
+                            if (_shared == null && _categorieId == '') {
+                              _categorieId = _categories.keys.firstOrNull;
+                            }
+                          }),
                           label: context.tr('Compte'),
                           icon: Icons.account_balance_wallet,
                         ),
                         const SizedBox(height: 12),
                         AppSelectField<String>(
                           value: _categorieId,
-                          options: _categories.entries
-                              .map(
-                                (e) => AppSelectOption(
-                                  value: e.key,
-                                  label: (e.value['name'] ?? '').toString(),
-                                  color: e.value['color'] is int
-                                      ? Color(e.value['color'])
-                                      : null,
-                                ),
-                              )
-                              .toList(),
+                          options: [
+                            if (_shared != null)
+                              AppSelectOption(
+                                value: '',
+                                label: context.tr('Sans catégorie'),
+                              ),
+                            for (final entry in _categories.entries)
+                              AppSelectOption(
+                                value: entry.key,
+                                label: (entry.value['name'] ?? '').toString(),
+                                color: entry.value['color'] is int
+                                    ? Color(entry.value['color'])
+                                    : null,
+                              ),
+                          ],
                           onChanged: (v) => setState(() => _categorieId = v),
-                          label: context.tr('Categorie'),
+                          label: context.tr(
+                            _shared == null
+                                ? 'Categorie'
+                                : 'Catégorie personnelle',
+                          ),
                           icon: Icons.category,
                         ),
                         const SizedBox(height: 20),

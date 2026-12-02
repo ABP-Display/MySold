@@ -23,6 +23,7 @@ from annual_analysis import build_analysis, effects, cents
 from investment_categories import validate_categories, category_ids
 from encryption import INDEX_FIELDS, migrate_encryption, vault
 from public_site import site, public_page
+from shared_accounts import configure_shared
 
 UTC = timezone.utc
 SESSION_LIFETIME = timedelta(days=90)
@@ -55,6 +56,7 @@ def connect():
 def migrate():
     with connect() as db:
         db.execute(Path(__file__).with_name('schema.sql').read_text())
+        db.execute(Path(__file__).with_name('shared_schema.sql').read_text())
         db.commit()
         migrate_encryption(db)
 
@@ -405,7 +407,11 @@ def reauthenticate():
 def delete_account():
     if not g.user['verified_at'] or now() - g.user['verified_at'] > timedelta(minutes=5):
         raise Problem('Confirmez votre mot de passe avant la suppression.', status=403)
-    g.db.execute('DELETE FROM users WHERE id=%s', (g.user['id'],))
+    uid = g.user['id']
+    g.db.execute('SELECT id FROM users WHERE id=%s FOR UPDATE', (uid,))
+    if g.db.execute("SELECT 1 FROM shared_members WHERE user_id=%s AND role='owner'", (uid,)).fetchone():
+        raise Problem('Transférez la propriété de vos comptes partagés ou supprimez les comptes partagés inutilisés avant de supprimer votre profil.', 'shared-owner', 409)
+    g.db.execute('DELETE FROM users WHERE id=%s', (uid,))
     response = jsonify(ok=True)
     response.delete_cookie('mysold_session', path='/')
     return response
@@ -903,6 +909,9 @@ def annual_analysis():
     index, sealed = vault(db).encode(uid, path, result)
     db.execute('INSERT INTO annual_analysis_cache(user_id,year,data,sealed_data) VALUES (%s,%s,%s,%s) ON CONFLICT(user_id,year) DO UPDATE SET data=excluded.data,sealed_data=excluded.sealed_data', (uid, year, Jsonb(index), sealed))
     return jsonify(result)
+
+
+configure_shared(app, authenticated, body, Problem, rate_limit, load)
 
 
 if __name__ == '__main__':

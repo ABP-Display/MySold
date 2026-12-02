@@ -1,8 +1,10 @@
 import 'report_strings.dart';
+import 'shared_strings.dart';
 
 // Application-owned text only. Never translate user-entered names or notes.
 const featureStrings = <String, List<String>>{
   ...reportStrings,
+  ...sharedAccountStrings,
   'Cette transaction est liée à un compte archivé. Désarchivez-le avant de réessayer.': [
     'This transaction is linked to an archived account. Unarchive the account before trying again.',
     'Esta transacción está vinculada a una cuenta archivada. Desarchívala antes de volver a intentarlo.',

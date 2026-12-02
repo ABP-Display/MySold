@@ -17,6 +17,9 @@ import 'package:provider/provider.dart';
 
 import 'package:mysold/l10n/app_localizations.dart';
 import 'package:mysold/models/transaction_model.dart';
+import 'package:mysold/models/account_balance_totals.dart';
+import 'package:mysold/models/shared_operation_account.dart';
+import 'package:mysold/services/shared_accounts_service.dart';
 import 'package:mysold/providers/user_data_provider.dart';
 import 'package:mysold/screens/month/month_dialog.dart';
 import 'package:mysold/screens/month/month_graph.dart';
@@ -39,6 +42,8 @@ class _MonthManagerState extends State<MonthManagerScreen> {
   List<TransactionModel> _transactions = [];
   bool _isLoadingTransactions = true;
   Object? _transactionsError;
+  bool _sharedUnavailable = false;
+  List<SharedOperationAccount> _sharedAccounts = [];
   final user = LocalAuth.instance.currentUser;
   bool _initialLoadNotified = false;
   Map<String, Map<String, dynamic>> _categories = {};
@@ -54,7 +59,6 @@ class _MonthManagerState extends State<MonthManagerScreen> {
   String _sortField = 'date';
   bool _sortAscending = false;
   int _selectedIndex = 0;
-  int? _lastReferenceDataVersion;
   int? _lastFinancialDataVersion;
   bool _reloadScheduled = false;
   int _transactionLoad = 0;
@@ -81,12 +85,16 @@ class _MonthManagerState extends State<MonthManagerScreen> {
   Future<void> _loadTransactionsForSelectedMonth({
     bool forceRefresh = false,
     bool showLoader = false,
+    bool refreshShared = false,
   }) async {
     if (user == null) return;
     final month = _monthStart(_currentMonth);
     final request = ++_transactionLoad;
     final references = context.read<UserDataProvider>();
     final cached = references.cachedMonthTransactions(month);
+    final sharedLoad = references
+        .getSharedMonth(month, refresh: refreshShared)
+        .then<SharedMonth?>((month) => month, onError: (Object _) => null);
 
     if (showLoader && cached == null && mounted) {
       setState(() {
@@ -98,10 +106,19 @@ class _MonthManagerState extends State<MonthManagerScreen> {
     try {
       final transactions =
           cached ?? await references.getMonthTransactions(month);
+      final shared = await sharedLoad;
 
       if (!mounted || request != _transactionLoad) return;
       setState(() {
-        _transactions = transactions;
+        _sharedAccounts = shared?.accounts ?? [];
+        _sharedUnavailable = shared == null;
+        _transactions = [...transactions, ...?shared?.entries];
+        if ((_selectedAccountId?.startsWith('shared:') ?? false) &&
+            !_sharedAccounts.any(
+              (account) => account.selectionKey == _selectedAccountId,
+            )) {
+          _selectedAccountId = null;
+        }
         _isLoadingTransactions = false;
         _transactionsError = null;
       });
@@ -132,6 +149,13 @@ class _MonthManagerState extends State<MonthManagerScreen> {
     await references.ensureReferences(forceRefresh: forceRefresh);
     // Reference updates notify UserDataProvider, which this page already
     // watches. A cached resume needs no second setState/rebuild of its charts.
+  }
+
+  void _resumeMonth() {
+    _loadReferenceData();
+    if (_initialLoadNotified && !_isLoadingTransactions) {
+      _loadTransactionsForSelectedMonth(refreshShared: true);
+    }
   }
 
   //
@@ -179,21 +203,31 @@ class _MonthManagerState extends State<MonthManagerScreen> {
   String _t(String key) => context.tr(key);
 
   String _monthlyTransactionsAmount(List<TransactionModel> txs, String type) {
-    final currency = context.watch<CurrencyProvider>().currency;
+    final preferences = context.watch<CurrencyProvider>();
     final privacy = context.watch<PrivacyProvider>();
-    final total = txs.fold<double>(
-      0,
-      (sum, transaction) => sum + transaction.amount.abs(),
-    );
-
-    if (type == 'expense') {
-      return privacy.money(-total, currency);
-    }
-    if (type == 'income') {
-      final formatted = privacy.money(total, currency);
-      return privacy.hideAmounts ? formatted : '+$formatted';
-    }
-    return privacy.money(total, currency);
+    final totals = accountBalanceTotals([
+      for (final tx in txs)
+        (
+          currencyCode:
+              tx.sharedAccount?.currencyCode ?? preferences.currencyCode,
+          cents: (tx.amount.abs() * 100).round(),
+        ),
+    ]);
+    if (totals.isEmpty) totals[preferences.currencyCode] = 0;
+    return totals.entries
+        .map((entry) {
+          final symbol =
+              totals.length == 1 && entry.key == preferences.currencyCode
+              ? preferences.currency
+              : entry.key;
+          final total = entry.value / 100;
+          final value = privacy.money(
+            type == 'expense' ? -total : total,
+            symbol,
+          );
+          return type == 'income' && !privacy.hideAmounts ? '+$value' : value;
+        })
+        .join('\n');
   }
 
   Color _monthlyAmountColor(String type) {
@@ -224,34 +258,39 @@ class _MonthManagerState extends State<MonthManagerScreen> {
     String type,
   ) {
     final query = _searchQuery.trim().toLowerCase();
-    final filtered = txs.where((t) {
-      if (t.type != type) return false;
-      if (_selectedCategoryId != null && t.categoryId != _selectedCategoryId) {
-        return false;
-      }
-      if (_selectedAccountId != null &&
-          t.fromAccountId != _selectedAccountId &&
-          t.toAccountId != _selectedAccountId) {
-        return false;
-      }
-      final amount = t.amount.abs();
-      if (_minAmount != null && amount < _minAmount!) return false;
-      if (_maxAmount != null && amount > _maxAmount!) return false;
-      if (query.isEmpty) return true;
+    final filtered = txs
+        .where((t) {
+          if (t.type != type) return false;
+          if (_selectedCategoryId != null &&
+              _displayTransaction(t).categoryId != _selectedCategoryId) {
+            return false;
+          }
+          if (_selectedAccountId != null &&
+              t.fromAccountId != _selectedAccountId &&
+              t.toAccountId != _selectedAccountId) {
+            return false;
+          }
+          final amount = t.amount.abs();
+          if (_minAmount != null && amount < _minAmount!) return false;
+          if (_maxAmount != null && amount > _maxAmount!) return false;
+          if (query.isEmpty) return true;
 
-      final searchable = [
-        t.description,
-        t.type,
-        DateFormat('dd/MM/yyyy').format(t.date),
-        t.amount.toStringAsFixed(2),
-        _accountIds[t.fromAccountId] ?? '',
-        _accountIds[t.toAccountId] ?? '',
-        _categories[t.categoryId]?['name']?.toString() ?? '',
-        _investmentIds[t.investmentId] ?? '',
-      ].join(' ').toLowerCase();
+          final searchable = [
+            t.description,
+            t.type,
+            t.sharedActorName ?? '',
+            DateFormat('dd/MM/yyyy').format(t.date),
+            t.amount.toStringAsFixed(2),
+            _accountIds[t.fromAccountId] ?? '',
+            _accountIds[t.toAccountId] ?? '',
+            _categories[t.categoryId]?['name']?.toString() ?? '',
+            _investmentIds[t.investmentId] ?? '',
+          ].join(' ').toLowerCase();
 
-      return searchable.contains(query);
-    }).toList();
+          return searchable.contains(query);
+        })
+        .map(_displayTransaction)
+        .toList();
 
     filtered.sort((a, b) {
       final cmp = _sortField == 'amount'
@@ -261,6 +300,16 @@ class _MonthManagerState extends State<MonthManagerScreen> {
     });
 
     return filtered;
+  }
+
+  TransactionModel _displayTransaction(TransactionModel transaction) {
+    if (transaction.sharedAccount == null ||
+        _categories[transaction.categoryId]?['type'] == transaction.type) {
+      return transaction;
+    }
+    return transaction.copyWith(
+      categoryId: SharedOperationAccount.categoryKey(transaction.type),
+    );
   }
 
   void _resetFilters() {
@@ -611,6 +660,19 @@ class _MonthManagerState extends State<MonthManagerScreen> {
   ) {
     final filtered = _filteredTransactions(txs, type);
     final monthlyAmount = _monthlyTransactionsAmount(filtered, type);
+    final preferences = context.watch<CurrencyProvider>();
+    String currencyOf(TransactionModel tx) =>
+        tx.sharedAccount?.currencyCode ?? preferences.currencyCode;
+    final currencies = filtered.map(currencyOf).toSet();
+    final chartCode = currencies.contains(preferences.currencyCode)
+        ? preferences.currencyCode
+        : currencies.firstOrNull ?? preferences.currencyCode;
+    final chartCurrency = chartCode == preferences.currencyCode
+        ? preferences.currency
+        : chartCode;
+    final chartTransactions = currencies.length <= 1
+        ? filtered
+        : filtered.where((tx) => currencyOf(tx) == chartCode).toList();
     final (chartTitle, chartIcon) = switch (type) {
       'income' => ('Origine des revenus', Icons.donut_large_outlined),
       'investment' => ('Investissements', Icons.stacked_bar_chart_rounded),
@@ -634,6 +696,19 @@ class _MonthManagerState extends State<MonthManagerScreen> {
                     padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
                     child: _operationTabs(),
                   ),
+                if (_sharedUnavailable)
+                  ListTile(
+                    title: Text(
+                      _t('Impossible de charger les comptes partagés.'),
+                    ),
+                    trailing: IconButton(
+                      icon: const Icon(Icons.refresh),
+                      tooltip: _t('Actualiser'),
+                      onPressed: () => _loadTransactionsForSelectedMonth(
+                        refreshShared: true,
+                      ),
+                    ),
+                  ),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   child: AppPanel(
@@ -644,7 +719,9 @@ class _MonthManagerState extends State<MonthManagerScreen> {
                       minTileHeight: 44,
                       tilePadding: const EdgeInsets.symmetric(horizontal: 12),
                       title: Text(
-                        _t(chartTitle),
+                        currencies.length > 1
+                            ? '${_t(chartTitle)} · $chartCode'
+                            : _t(chartTitle),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -657,7 +734,8 @@ class _MonthManagerState extends State<MonthManagerScreen> {
                       children: [
                         MonthGraph(
                           month: _currentMonth,
-                          transactions: filtered,
+                          transactions: chartTransactions,
+                          currencySymbol: chartCurrency,
                           categories: _categories,
                           accountIds: _accountIds,
                           investmentIds: _investmentIds,
@@ -720,12 +798,15 @@ class _MonthManagerState extends State<MonthManagerScreen> {
                       ),
                       if (monthlyAmount.isNotEmpty) ...[
                         const SizedBox(width: 10),
-                        Text(
-                          monthlyAmount,
-                          style: TextStyle(
-                            color: _monthlyAmountColor(type),
-                            fontSize: 15,
-                            fontWeight: FontWeight.w600,
+                        Flexible(
+                          child: Text(
+                            monthlyAmount,
+                            textAlign: TextAlign.end,
+                            style: TextStyle(
+                              color: _monthlyAmountColor(type),
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                         ),
                       ],
@@ -790,7 +871,7 @@ class _MonthManagerState extends State<MonthManagerScreen> {
               itemBuilder: (_, i) {
                 final t = filtered[i];
                 return RetainedScrollItem(
-                  key: ValueKey(t.id ?? i),
+                  key: ValueKey((t.sharedAccount?.id, t.id ?? i)),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 12,
@@ -880,13 +961,23 @@ class _MonthManagerState extends State<MonthManagerScreen> {
     }
     _lastFinancialDataVersion = financialVersion;
 
-    if (_lastReferenceDataVersion != references.referenceDataVersion) {
-      _lastReferenceDataVersion = references.referenceDataVersion;
-      _categories = references.categories;
-      _accountIds = references.accounts;
-      _investmentIds = references.investments;
-      _investmentTypes = references.investmentTypes;
-    }
+    _categories = {
+      ...references.categories,
+      if (_sharedAccounts.isNotEmpty)
+        for (final type in ['expense', 'income'])
+          SharedOperationAccount.categoryKey(type): {
+            'name': _t('Partagé'),
+            'type': type,
+            'color': Theme.of(context).colorScheme.primary.toARGB32(),
+            'icon': Icons.group_outlined.codePoint,
+          },
+    };
+    _accountIds = {
+      ...references.accounts,
+      for (final account in _sharedAccounts) account.selectionKey: account.name,
+    };
+    _investmentIds = references.investments;
+    _investmentTypes = references.investmentTypes;
 
     final monthLabel = DateFormat(
       'MMMM yyyy',
@@ -894,7 +985,7 @@ class _MonthManagerState extends State<MonthManagerScreen> {
     ).format(_currentMonth);
 
     return PageActivityListener(
-      onResume: _loadReferenceData,
+      onResume: _resumeMonth,
       child: Scaffold(
         floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
         floatingActionButton: Padding(

@@ -7,6 +7,7 @@ import 'package:mysold/l10n/app_localizations.dart';
 import 'package:mysold/models/transaction_model.dart';
 import 'package:mysold/screens/settings/currency_provider.dart';
 import 'package:mysold/screens/settings/privacy_provider.dart';
+import 'package:mysold/services/shared_accounts_service.dart';
 import 'package:mysold/widgets/transactions/dialog/add_transaction_dialog.dart';
 import 'package:mysold/widgets/transactions/dialog/transaction_delete_dialog.dart';
 
@@ -26,7 +27,8 @@ class TransactionTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final currency = context.watch<CurrencyProvider>().currency;
+    final personalCurrency = context.watch<CurrencyProvider>().currency;
+    final currency = t.sharedAccount?.currencyCode ?? personalCurrency;
     final privacy = context.watch<PrivacyProvider>();
     final formattedDate = DateFormat('dd/MM/yyyy').format(t.date);
     final data = t.categoryId == null ? null : categories[t.categoryId];
@@ -41,9 +43,16 @@ class TransactionTile extends StatelessWidget {
         accounts[t.fromAccountId] ?? context.tr('Compte inconnu');
     final amountText =
         "${t.type == 'expense' ? '-' : '+'}${privacy.money(t.amount, currency)}";
-    final subtitleText = '$accountName - $categoryName - $formattedDate';
+    final subtitleText = [
+      accountName,
+      categoryName,
+      if (t.sharedActorName != null) t.sharedActorName!,
+      formattedDate,
+    ].join(' - ');
     return AppOperationCard(
-      title: t.description,
+      title: t.sharedAccount != null && t.description.isEmpty
+          ? context.trType(t.type)
+          : t.description,
       subtitle: subtitleText,
       amount: amountText,
       icon: categoryIcon,
@@ -53,7 +62,9 @@ class TransactionTile extends StatelessWidget {
   }
 
   void _showOptions(BuildContext context) {
-    final currency = context.read<CurrencyProvider>().currency;
+    final currency =
+        t.sharedAccount?.currencyCode ??
+        context.read<CurrencyProvider>().currency;
     final privacy = context.read<PrivacyProvider>();
     final data = t.categoryId == null ? null : categories[t.categoryId];
     final categoryName = data?['name'] ?? context.tr('Autre');
@@ -85,42 +96,50 @@ class TransactionTile extends StatelessWidget {
                 _detailRow(context, context.tr('Date'), formattedDate),
                 _detailRow(context, context.tr('Categorie'), categoryName),
                 _detailRow(context, accountLabel, accountName),
+                if (t.sharedAccount != null)
+                  _detailRow(
+                    context,
+                    context.tr('Enregistrée par'),
+                    t.sharedActorName ?? context.tr('Membre non identifié'),
+                  ),
                 _detailRow(
                   context,
                   context.tr('Montant'),
                   privacy.money(t.amount, currency),
                 ),
-                const SizedBox(height: 18),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        icon: const Icon(Icons.edit_outlined),
-                        label: Text(context.tr('Modifier')),
-                        onPressed: () async {
-                          Navigator.pop(ctx);
-                          final result = await showDialog(
-                            context: context,
-                            builder: (_) =>
-                                AddTransactionDialog(existingTransaction: t),
-                          );
-                          if (result == true) onChanged();
-                        },
+                if (t.sharedAccount?.canWrite ?? true) ...[
+                  const SizedBox(height: 18),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          icon: const Icon(Icons.edit_outlined),
+                          label: Text(context.tr('Modifier')),
+                          onPressed: () async {
+                            Navigator.pop(ctx);
+                            final result = await showDialog(
+                              context: context,
+                              builder: (_) =>
+                                  AddTransactionDialog(existingTransaction: t),
+                            );
+                            if (result == true) onChanged();
+                          },
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: FilledButton.tonalIcon(
-                        icon: const Icon(Icons.delete_outline),
-                        label: Text(context.tr('Supprimer')),
-                        onPressed: () {
-                          Navigator.pop(ctx);
-                          _confirmDelete(context);
-                        },
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: FilledButton.tonalIcon(
+                          icon: const Icon(Icons.delete_outline),
+                          label: Text(context.tr('Supprimer')),
+                          onPressed: () {
+                            Navigator.pop(ctx);
+                            _confirmDelete(context);
+                          },
+                        ),
                       ),
-                    ),
-                  ],
-                ),
+                    ],
+                  ),
+                ],
               ],
             ),
           ),
@@ -159,7 +178,13 @@ class TransactionTile extends StatelessWidget {
       confirmTransactionDeletion(
         context,
         confirmation: 'Voulez-vous vraiment supprimer cette transaction ?',
-        delete: (service) => service.deleteTransaction(t),
+        delete: (service) {
+          final shared = t.sharedAccount;
+          if (shared != null && t.id != null) {
+            return SharedAccountsService.deleteEntry(shared, t.id!);
+          }
+          return service.deleteTransaction(t);
+        },
         onChanged: onChanged,
       );
 }

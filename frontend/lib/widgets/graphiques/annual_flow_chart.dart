@@ -50,6 +50,7 @@ class _MoveMonth extends Intent {
 
 class _AnnualFlowChartState extends State<AnnualFlowChart> {
   late int _selected = _initialMonth();
+  int? _confirmed;
   bool _focused = false;
 
   int _initialMonth() =>
@@ -58,7 +59,10 @@ class _AnnualFlowChartState extends State<AnnualFlowChart> {
   @override
   void didUpdateWidget(covariant AnnualFlowChart oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.year != widget.year) _selected = _initialMonth();
+    if (oldWidget.year != widget.year) {
+      _selected = _initialMonth();
+      _confirmed = null;
+    }
   }
 
   void _select(int index) {
@@ -132,14 +136,32 @@ class _AnnualFlowChartState extends State<AnnualFlowChart> {
                   : null,
               onIncrease: _selected < 11 ? () => _select(_selected + 1) : null,
               onDecrease: _selected > 0 ? () => _select(_selected - 1) : null,
+              onTap: widget.detailFooter == null
+                  ? null
+                  : () => setState(() => _confirmed = _selected),
               child: FocusableActionDetector(
                 onShowFocusHighlight: (value) =>
                     setState(() => _focused = value),
-                shortcuts: const {
-                  SingleActivator(LogicalKeyboardKey.arrowLeft): _MoveMonth(-1),
-                  SingleActivator(LogicalKeyboardKey.arrowRight): _MoveMonth(1),
+                shortcuts: {
+                  const SingleActivator(LogicalKeyboardKey.arrowLeft):
+                      const _MoveMonth(-1),
+                  const SingleActivator(LogicalKeyboardKey.arrowRight):
+                      const _MoveMonth(1),
+                  if (widget.detailFooter != null) ...{
+                    const SingleActivator(LogicalKeyboardKey.enter):
+                        const ActivateIntent(),
+                    const SingleActivator(LogicalKeyboardKey.space):
+                        const ActivateIntent(),
+                  },
                 },
                 actions: {
+                  if (widget.detailFooter != null)
+                    ActivateIntent: CallbackAction<ActivateIntent>(
+                      onInvoke: (_) {
+                        setState(() => _confirmed = _selected);
+                        return null;
+                      },
+                    ),
                   _MoveMonth: CallbackAction<_MoveMonth>(
                     onInvoke: (intent) {
                       _select((_selected + intent.delta).clamp(0, 11));
@@ -230,13 +252,17 @@ class _AnnualFlowChartState extends State<AnnualFlowChart> {
                       );
                     },
                   ),
-                  if (widget.detailFooter != null) ...[
-                    const SizedBox(height: 12),
-                    widget.detailFooter!(context, _selected),
-                  ],
                 ],
               ),
             ),
+            if (widget.detailFooter != null && _confirmed != null) ...[
+              const SizedBox(height: 16),
+              Text(
+                '${context.tr('Transactions')} · ${_month(_confirmed!)} ${widget.year}',
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+              widget.detailFooter!(context, _confirmed!),
+            ],
           ],
         );
       },
@@ -258,24 +284,33 @@ class _AnnualFlowChartState extends State<AnnualFlowChart> {
           height: 200 + bottomHeight,
           child: LayoutBuilder(
             builder: (context, bounds) {
-              void select(Offset position) {
+              int? monthAt(Offset position, {bool includeLabels = false}) {
                 final plotWidth = bounds.maxWidth - axisWidth - 16;
                 if (plotWidth <= 0 ||
                     position.dx < axisWidth ||
                     position.dx > bounds.maxWidth - 16 ||
-                    position.dy > bounds.maxHeight - bottomHeight)
-                  return;
-                _select(
-                  first +
-                      ((position.dx - axisWidth) / plotWidth * (last - first))
-                          .round()
-                          .clamp(0, last - first),
-                );
+                    (!includeLabels &&
+                        position.dy > bounds.maxHeight - bottomHeight))
+                  return null;
+                return first +
+                    ((position.dx - axisWidth) / plotWidth * (last - first))
+                        .round()
+                        .clamp(0, last - first);
               }
 
               return RepaintBoundary(
                 child: ChartPointerRegion(
-                  onSelect: select,
+                  onSelect: (position) {
+                    final month = monthAt(position);
+                    if (month != null) _select(month);
+                  },
+                  onConfirm: widget.detailFooter == null
+                      ? null
+                      : (position) {
+                          final month = monthAt(position, includeLabels: true);
+                          if (month != null)
+                            setState(() => _confirmed = _selected = month);
+                        },
                   child: Padding(
                     padding: const EdgeInsets.only(right: 16),
                     child: AppLineChart(

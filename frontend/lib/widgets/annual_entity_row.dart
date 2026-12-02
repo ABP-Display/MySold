@@ -167,49 +167,36 @@ class EntityActionsMenu extends StatelessWidget {
       _ => onDelete?.call(),
     },
     itemBuilder: (context) => [
-      if (onEdit != null)
-        PopupMenuItem(
-          value: 'edit',
-          child: Row(
-            children: [
-              const Icon(Icons.edit_outlined),
-              const SizedBox(width: 8),
-              Text(context.tr('Modifier')),
-            ],
-          ),
-        ),
+      if (onEdit != null) entityMenuItem(context, 'edit'),
       if (onArchive != null || onRestore != null)
-        PopupMenuItem(
-          value: onRestore != null ? 'restore' : 'archive',
-          child: Row(
-            children: [
-              Icon(
-                onRestore != null
-                    ? Icons.unarchive_outlined
-                    : Icons.inventory_2_outlined,
-                color: Theme.of(context).brightness == Brightness.dark
-                    ? Colors.greenAccent
-                    : Colors.green.shade800,
-              ),
-              const SizedBox(width: 8),
-              Text(context.tr(onRestore != null ? 'Désarchiver' : 'Archiver')),
-            ],
-          ),
-        ),
-      if (onDelete != null)
-        PopupMenuItem(
-          value: 'delete',
-          child: Row(
-            children: [
-              Icon(
-                Icons.delete_outline,
-                color: Theme.of(context).colorScheme.error,
-              ),
-              const SizedBox(width: 8),
-              Text(context.tr('Supprimer')),
-            ],
-          ),
-        ),
+        entityMenuItem(context, onRestore != null ? 'restore' : 'archive'),
+      if (onDelete != null) entityMenuItem(context, 'delete'),
     ],
+  );
+}
+
+PopupMenuItem<String> entityMenuItem(BuildContext context, String action) {
+  final theme = Theme.of(context);
+  final archive = theme.brightness == Brightness.dark
+      ? Colors.greenAccent
+      : Colors.green.shade800;
+  final (label, icon, color) = switch (action) {
+    'edit' => ('Modifier', Icons.edit_outlined, null),
+    'open' => ('Informations', Icons.info_outline, null),
+    'archive' => ('Archiver', Icons.inventory_2_outlined, archive),
+    'restore' => ('Désarchiver', Icons.unarchive_outlined, archive),
+    'delete' => ('Supprimer', Icons.delete_outline, theme.colorScheme.error),
+    'leave' => ('Quitter le compte', Icons.logout, theme.colorScheme.error),
+    _ => throw ArgumentError.value(action, 'action'),
+  };
+  return PopupMenuItem(
+    value: action,
+    child: Row(
+      children: [
+        Icon(icon, color: color),
+        const SizedBox(width: 8),
+        Flexible(child: Text(context.tr(label))),
+      ],
+    ),
   );
 }

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/intl.dart';
@@ -26,6 +27,7 @@ Future<void> mount(
   double scale, {
   bool zero = false,
   int year = 2000,
+  Widget Function(BuildContext, int)? detailFooter,
 }) async {
   tester.view.physicalSize = Size(width, 1000);
   tester.view.devicePixelRatio = 1;
@@ -49,6 +51,7 @@ Future<void> mount(
               currency: '€',
               locale: 'en_US',
               series: fixture(zero: zero),
+              detailFooter: detailFooter,
             ),
           ),
         ),
@@ -59,6 +62,42 @@ Future<void> mount(
 }
 
 void main() {
+  testWidgets(
+    'Only a confirmed month opens transactions; hover preserves the list',
+    (tester) async {
+      await mount(
+        tester,
+        AppThemes.dark,
+        390,
+        1,
+        detailFooter: (_, index) => Text('transactions-$index'),
+      );
+      expect(find.text('transactions-0'), findsNothing);
+      final rect = tester.getRect(
+        find.byKey(const ValueKey('annual-flow-plot-0')),
+      );
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer();
+      await mouse.moveTo(Offset(rect.right - 18, rect.center.dy));
+      await tester.pump();
+      expect(find.text('December 2000'), findsOneWidget);
+      expect(find.text('transactions-11'), findsNothing);
+      final december = Offset(rect.right - 18, rect.center.dy);
+      await mouse.down(december);
+      await mouse.up();
+      await tester.pump();
+      expect(find.text('transactions-11'), findsOneWidget);
+      await mouse.moveTo(Offset(rect.left + 44, rect.center.dy));
+      await tester.pump();
+      expect(find.text('January 2000'), findsOneWidget);
+      expect(find.text('transactions-11'), findsOneWidget);
+      await mouse.removePointer();
+      // The first 40 pixels contain the amount axis, not January.
+      await tester.tapAt(Offset(rect.left + 44, rect.center.dy));
+      await tester.pump();
+      expect(find.text('transactions-0'), findsOneWidget);
+    },
+  );
   for (final theme in AppThemes.themes.entries) {
     for (final width in [320.0, 1440.0]) {
       for (final scale in [1.0, 2.0]) {

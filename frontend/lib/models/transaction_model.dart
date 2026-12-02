@@ -1,4 +1,5 @@
 import 'package:mysold/data/document_store.dart';
+import 'package:mysold/models/shared_operation_account.dart';
 
 class TransactionModel {
   String? id;
@@ -14,6 +15,9 @@ class TransactionModel {
   String? fromAccountId;
   String? toAccountId;
   String? investmentId;
+  final SharedOperationAccount? sharedAccount;
+  final String? sharedActorName;
+  final String? sharedDescription;
 
   TransactionModel({
     this.id,
@@ -29,6 +33,9 @@ class TransactionModel {
     this.fromAccountId,
     this.toAccountId,
     this.investmentId,
+    this.sharedAccount,
+    this.sharedActorName,
+    this.sharedDescription,
   });
 
   static double _roundMoney(double value) {
@@ -108,6 +115,9 @@ class TransactionModel {
       fromAccountId: fromAccountId ?? this.fromAccountId,
       toAccountId: toAccountId ?? this.toAccountId,
       investmentId: investmentId ?? this.investmentId,
+      sharedAccount: sharedAccount,
+      sharedActorName: sharedActorName,
+      sharedDescription: sharedDescription,
     );
   }
 }

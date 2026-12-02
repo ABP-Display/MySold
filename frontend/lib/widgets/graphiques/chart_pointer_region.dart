@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 class ChartPointerRegion extends StatefulWidget {
   final Widget child;
   final ValueChanged<Offset> onSelect;
+  final ValueChanged<Offset>? onConfirm;
   final VoidCallback? onClear;
   final MouseCursor cursor;
   final bool excludeFromSemantics;
@@ -13,6 +14,7 @@ class ChartPointerRegion extends StatefulWidget {
     super.key,
     required this.child,
     required this.onSelect,
+    this.onConfirm,
     this.onClear,
     this.cursor = SystemMouseCursors.precise,
     this.excludeFromSemantics = false,
@@ -76,6 +78,7 @@ class _ChartPointerRegionState extends State<ChartPointerRegion> {
                 ..gestureSettings = MediaQuery.maybeGestureSettingsOf(context)
                 ..onTapUp = (details) {
                   widget.onSelect(details.localPosition);
+                  widget.onConfirm?.call(details.localPosition);
                 }
                 ..onTapCancel = widget.onClear,
             ),

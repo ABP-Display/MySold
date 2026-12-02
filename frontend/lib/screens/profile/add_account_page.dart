@@ -2,11 +2,14 @@ import 'package:mysold/widgets/app_design.dart';
 import 'package:mysold/data/document_store.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import 'package:mysold/providers/user_data_provider.dart';
 import 'package:mysold/l10n/app_localizations.dart';
 import 'package:mysold/screens/settings/currency_provider.dart';
+import 'package:mysold/services/shared_accounts_service.dart';
+import 'package:mysold/widgets/account_mode_picker.dart';
 
 class AddAccountPage extends StatefulWidget {
   final String userId;
@@ -29,10 +32,12 @@ class _AddAccountPageState extends State<AddAccountPage> {
   final _nameCtrl = TextEditingController();
   final _descCtrl = TextEditingController();
   final _balanceCtrl = TextEditingController();
-  bool _managedByInvestments = false;
+  AccountMode _mode = AccountMode.classic;
   bool _isSaving = false;
 
   bool get _isEditing => widget.accountId != null;
+  bool get _managedByInvestments => _mode == AccountMode.investment;
+  bool get _shared => _mode == AccountMode.shared;
 
   double _roundMoney(double value) {
     return double.parse(value.toStringAsFixed(2));
@@ -40,6 +45,20 @@ class _AddAccountPageState extends State<AddAccountPage> {
 
   double _parseMoney(String value) {
     return _roundMoney(double.tryParse(value.trim().replaceAll(',', '.')) ?? 0);
+  }
+
+  int? _parseSharedOpeningBalance(String input) {
+    final value = input.trim().replaceAll(',', '.');
+    if (value.isEmpty) return 0;
+    final match = RegExp(
+      r'^([+-]?)([0-9]{1,10})(?:\.([0-9]{1,2}))?$',
+    ).firstMatch(value);
+    if (match == null) return null;
+    final cents =
+        int.parse(match[2]!) * 100 +
+        int.parse((match[3] ?? '').padRight(2, '0'));
+    if (cents > 100000000000) return null;
+    return match[1] == '-' ? -cents : cents;
   }
 
   Future<double> _investmentBalanceForAccount(String accountId) async {
@@ -67,12 +86,14 @@ class _AddAccountPageState extends State<AddAccountPage> {
       _balanceCtrl.text = ((data['balance'] ?? 0) as num)
           .toDouble()
           .toStringAsFixed(2);
-      _managedByInvestments = data['managedByInvestments'] == true;
+      if (data['managedByInvestments'] == true) {
+        _mode = AccountMode.investment;
+      }
     }
   }
 
   Future<void> _saveAccount() async {
-    if (!_formKey.currentState!.validate()) return;
+    if (_isSaving || !_formKey.currentState!.validate()) return;
 
     setState(() => _isSaving = true);
 
@@ -91,6 +112,16 @@ class _AddAccountPageState extends State<AddAccountPage> {
         .collection('accounts');
 
     try {
+      if (_shared) {
+        final account = await SharedAccountsService.create(
+          name: _nameCtrl.text.trim(),
+          currencyCode: context.read<CurrencyProvider>().currencyCode,
+          description: desc,
+          openingBalanceCents: _parseSharedOpeningBalance(_balanceCtrl.text)!,
+        );
+        if (mounted) Navigator.pop(context, account);
+        return;
+      }
       if (_isEditing) {
         if (_managedByInvestments) {
           data['balance'] = await _investmentBalanceForAccount(
@@ -220,7 +251,9 @@ class _AddAccountPageState extends State<AddAccountPage> {
                 Text(
                   context
                       .tr(
-                        'Le solde sera affiche avec la devise {currency} dans toute l application.',
+                        _shared
+                            ? 'La devise du compte partagé est {currency}.'
+                            : 'Le solde sera affiche avec la devise {currency} dans toute l application.',
                       )
                       .replaceAll('{currency}', currency),
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -245,10 +278,26 @@ class _AddAccountPageState extends State<AddAccountPage> {
         key: _formKey,
         child: Column(
           children: [
+            Material(
+              color: Colors.transparent,
+              child: AccountModePicker(
+                value: _mode,
+                includeShared: !_isEditing,
+                onChanged: (mode) {
+                  if (!_isSaving) setState(() => _mode = mode);
+                },
+              ),
+            ),
+            const SizedBox(height: 14),
             TextFormField(
               controller: _nameCtrl,
-              textCapitalization: TextCapitalization.characters,
+              textCapitalization: _shared
+                  ? TextCapitalization.sentences
+                  : TextCapitalization.characters,
+              maxLength: _shared ? 80 : null,
+              maxLengthEnforcement: MaxLengthEnforcement.enforced,
               decoration: InputDecoration(
+                counterText: _shared ? '' : null,
                 labelText: context.tr('Nom du compte'),
                 hintText: context.tr('Ex: BOURSORAMA'),
                 prefixIcon: const Icon(Icons.account_balance),
@@ -264,35 +313,25 @@ class _AddAccountPageState extends State<AddAccountPage> {
             const SizedBox(height: 14),
             TextFormField(
               controller: _descCtrl,
+              maxLength: _shared ? 240 : null,
+              maxLengthEnforcement: MaxLengthEnforcement.enforced,
               decoration: InputDecoration(
+                counterText: _shared ? '' : null,
                 labelText: context.tr('Description'),
                 hintText: context.tr('Ex: Compte courant principal'),
                 prefixIcon: const Icon(Icons.notes_outlined),
                 border: const OutlineInputBorder(),
               ),
             ),
-            const SizedBox(height: 14),
-            Material(
-              color: Colors.transparent,
-              child: SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                value: _managedByInvestments,
-                onChanged: (value) {
-                  setState(() {
-                    _managedByInvestments = value;
-                    if (value && !_isEditing) {
-                      _balanceCtrl.text = '0';
-                    }
-                  });
-                },
-                title: Text(context.tr('Compte gere par les investissements')),
-                subtitle: Text(
-                  context.tr(
-                    'Le solde de ce compte sera calcule depuis les actifs.',
-                  ),
+            if (_shared) ...[
+              const SizedBox(height: 10),
+              Text(
+                context.tr(
+                  'Vous pourrez inviter des membres après la création.',
                 ),
+                style: Theme.of(context).textTheme.bodySmall,
               ),
-            ),
+            ],
             if (_managedByInvestments) ...[
               const SizedBox(height: 10),
               Container(
@@ -320,35 +359,42 @@ class _AddAccountPageState extends State<AddAccountPage> {
                 ),
               ),
             ],
-            const SizedBox(height: 14),
-            TextFormField(
-              controller: _balanceCtrl,
-              enabled: !_managedByInvestments,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-                signed: true,
+            if (!_managedByInvestments || _isEditing) ...[
+              const SizedBox(height: 14),
+              TextFormField(
+                controller: _balanceCtrl,
+                enabled: !_managedByInvestments,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                  signed: true,
+                ),
+                decoration: InputDecoration(
+                  labelText: _isEditing
+                      ? context.tr('Solde actuel')
+                      : context.tr('Solde initial'),
+                  hintText: '0.00',
+                  suffixText: currency,
+                  prefixIcon: const Icon(Icons.payments_outlined),
+                  border: const OutlineInputBorder(),
+                ),
+                validator: (value) {
+                  if (_managedByInvestments) return null;
+                  if (_shared) {
+                    return _parseSharedOpeningBalance(value ?? '') == null
+                        ? context.tr('Solde invalide')
+                        : null;
+                  }
+                  if (value == null || value.trim().isEmpty) {
+                    return context.tr('Entrez un solde');
+                  }
+                  final parsed = double.tryParse(
+                    value.trim().replaceAll(',', '.'),
+                  );
+                  if (parsed == null) return context.tr('Solde invalide');
+                  return null;
+                },
               ),
-              decoration: InputDecoration(
-                labelText: _isEditing
-                    ? context.tr('Solde actuel')
-                    : context.tr('Solde initial'),
-                hintText: '0.00',
-                suffixText: currency,
-                prefixIcon: const Icon(Icons.payments_outlined),
-                border: const OutlineInputBorder(),
-              ),
-              validator: (value) {
-                if (_managedByInvestments) return null;
-                if (value == null || value.trim().isEmpty) {
-                  return context.tr('Entrez un solde');
-                }
-                final parsed = double.tryParse(
-                  value.trim().replaceAll(',', '.'),
-                );
-                if (parsed == null) return context.tr('Solde invalide');
-                return null;
-              },
-            ),
+            ],
           ],
         ),
       ),

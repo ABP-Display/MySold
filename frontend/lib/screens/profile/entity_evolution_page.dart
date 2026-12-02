@@ -1,3 +1,4 @@
+import 'package:mysold/widgets/account_detail_section.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
 import 'package:intl/intl.dart';
@@ -103,156 +104,161 @@ class _EntityEvolutionPageState extends State<EntityEvolutionPage> {
               Semantics(
                 container: true,
                 identifier: 'entity-configuration-section',
-                child: _overview(),
+                child: _sectionSurface(_overview()),
               ),
-              const SizedBox(height: 28),
-              const Divider(height: 1),
-              const SizedBox(height: 24),
+              if (!widget.entityPath.startsWith('accounts/')) ...[
+                const SizedBox(height: 28),
+                const Divider(height: 1),
+                const SizedBox(height: 24),
+              ],
               Semantics(
                 container: true,
                 identifier: 'entity-analysis-section',
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Wrap(
-                      alignment: WrapAlignment.spaceBetween,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      spacing: 16,
-                      runSpacing: 8,
-                      children: [
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.query_stats,
-                              size: 20,
-                              color: Theme.of(context).colorScheme.primary,
-                            ),
-                            const SizedBox(width: 10),
-                            Flexible(
-                              child: Text(
-                                context.tr('Analyse annuelle'),
-                                style: Theme.of(context).textTheme.titleMedium
-                                    ?.copyWith(fontWeight: FontWeight.w600),
+                child: _sectionSurface(
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 16,
+                        runSpacing: 8,
+                        children: [
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.query_stats,
+                                size: 20,
+                                color: Theme.of(context).colorScheme.primary,
                               ),
-                            ),
-                          ],
-                        ),
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            IconButton(
-                              tooltip: context.tr('Année précédente'),
-                              icon: const Icon(Icons.chevron_left),
-                              onPressed: _year <= 1900
-                                  ? null
-                                  : () => _changeYear(_year - 1),
-                            ),
-                            Text(
-                              '$_year',
-                              style: Theme.of(context).textTheme.titleMedium,
-                            ),
-                            IconButton(
-                              tooltip: context.tr('Année suivante'),
-                              icon: const Icon(Icons.chevron_right),
-                              onPressed: _year >= DateTime.now().toUtc().year
-                                  ? null
-                                  : () => _changeYear(_year + 1),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 20),
-                    FutureBuilder<Map<String, dynamic>>(
-                      future: _summary,
-                      builder: (context, snapshot) {
-                        if (snapshot.hasError)
-                          return _retry(
-                            () => setState(
-                              () => _summary = readAnnualAnalysis(_year),
-                            ),
-                          );
-                        if (snapshot.connectionState != ConnectionState.done)
-                          return const SizedBox(
-                            height: 290,
-                            child: Center(child: CircularProgressIndicator()),
-                          );
-                        final entity = annualEntities(
-                          snapshot.data,
-                        )[widget.entityPath];
-                        if (entity == null)
-                          return Text(
-                            context.tr('Aucun élément pour cette période.'),
-                          );
-                        final asOf =
-                            DateTime.tryParse(
-                              snapshot.data?['asOf']?.toString() ?? '',
-                            ) ??
-                            DateTime.now().toUtc();
-                        return Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            EntityAnnualChart(
-                              year: _year,
-                              values: annualChartValues(entity, _year, asOf),
-                              currency: currency,
-                              hidden: hidden,
-                              zeroBased: _category,
-                              opening: _category
-                                  ? 0
-                                  : (entity['opening'] as num?)?.toDouble(),
-                            ),
-                            if (!_category && entity['estimated'] == true) ...[
-                              const SizedBox(height: 12),
-                              Text(
-                                context.tr(
-                                  'Valeur au 1er janvier estimée d’après les mouvements enregistrés.',
+                              const SizedBox(width: 10),
+                              Flexible(
+                                child: Text(
+                                  context.tr('Analyse annuelle'),
+                                  style: Theme.of(context).textTheme.titleMedium
+                                      ?.copyWith(fontWeight: FontWeight.w600),
                                 ),
-                                style: Theme.of(context).textTheme.bodySmall,
                               ),
                             ],
-                            if (!_category &&
-                                ((entity['unexplained'] as num?) ?? 0).abs() >
-                                    .01) ...[
-                              const SizedBox(height: 12),
+                          ),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                tooltip: context.tr('Année précédente'),
+                                icon: const Icon(Icons.chevron_left),
+                                onPressed: _year <= 1900
+                                    ? null
+                                    : () => _changeYear(_year - 1),
+                              ),
                               Text(
-                                context.trParams(
-                                  'Écart non historisé : {amount}',
-                                  {
-                                    'amount': _money(
-                                      entity['unexplained'] as num?,
-                                    ),
-                                  },
-                                ),
-                                style: Theme.of(context).textTheme.bodySmall,
+                                '$_year',
+                                style: Theme.of(context).textTheme.titleMedium,
+                              ),
+                              IconButton(
+                                tooltip: context.tr('Année suivante'),
+                                icon: const Icon(Icons.chevron_right),
+                                onPressed: _year >= DateTime.now().toUtc().year
+                                    ? null
+                                    : () => _changeYear(_year + 1),
                               ),
                             ],
-                            if (_investment) ...[
-                              const SizedBox(height: 16),
-                              _metrics([
-                                (
-                                  'Versements nets',
-                                  _money(entity['netFlows'] as num?),
-                                ),
-                                (
-                                  'Valorisation',
-                                  _money(entity['valuationChange'] as num?),
-                                ),
-                              ]),
-                              const SizedBox(height: 12),
-                              Text(
-                                context.tr(
-                                  'La variation inclut les versements et retraits : ce n’est pas un rendement financier.',
-                                ),
-                                style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 20),
+                      FutureBuilder<Map<String, dynamic>>(
+                        future: _summary,
+                        builder: (context, snapshot) {
+                          if (snapshot.hasError)
+                            return _retry(
+                              () => setState(
+                                () => _summary = readAnnualAnalysis(_year),
                               ),
+                            );
+                          if (snapshot.connectionState != ConnectionState.done)
+                            return const SizedBox(
+                              height: 290,
+                              child: Center(child: CircularProgressIndicator()),
+                            );
+                          final entity = annualEntities(
+                            snapshot.data,
+                          )[widget.entityPath];
+                          if (entity == null)
+                            return Text(
+                              context.tr('Aucun élément pour cette période.'),
+                            );
+                          final asOf =
+                              DateTime.tryParse(
+                                snapshot.data?['asOf']?.toString() ?? '',
+                              ) ??
+                              DateTime.now().toUtc();
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              EntityAnnualChart(
+                                year: _year,
+                                values: annualChartValues(entity, _year, asOf),
+                                currency: currency,
+                                hidden: hidden,
+                                zeroBased: _category,
+                                opening: _category
+                                    ? 0
+                                    : (entity['opening'] as num?)?.toDouble(),
+                              ),
+                              if (!_category &&
+                                  entity['estimated'] == true) ...[
+                                const SizedBox(height: 12),
+                                Text(
+                                  context.tr(
+                                    'Valeur au 1er janvier estimée d’après les mouvements enregistrés.',
+                                  ),
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                              ],
+                              if (!_category &&
+                                  ((entity['unexplained'] as num?) ?? 0).abs() >
+                                      .01) ...[
+                                const SizedBox(height: 12),
+                                Text(
+                                  context.trParams(
+                                    'Écart non historisé : {amount}',
+                                    {
+                                      'amount': _money(
+                                        entity['unexplained'] as num?,
+                                      ),
+                                    },
+                                  ),
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                              ],
+                              if (_investment) ...[
+                                const SizedBox(height: 16),
+                                _metrics([
+                                  (
+                                    'Versements nets',
+                                    _money(entity['netFlows'] as num?),
+                                  ),
+                                  (
+                                    'Valorisation',
+                                    _money(entity['valuationChange'] as num?),
+                                  ),
+                                ]),
+                                const SizedBox(height: 12),
+                                Text(
+                                  context.tr(
+                                    'La variation inclut les versements et retraits : ce n’est pas un rendement financier.',
+                                  ),
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                              ],
                             ],
-                          ],
-                        );
-                      },
-                    ),
-                  ],
+                          );
+                        },
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ],
@@ -261,6 +267,11 @@ class _EntityEvolutionPageState extends State<EntityEvolutionPage> {
       ),
     );
   }
+
+  Widget _sectionSurface(Widget content) =>
+      widget.entityPath.startsWith('accounts/')
+      ? AccountDetailSection(child: content)
+      : content;
 
   void _changeYear(int year) => setState(() {
     _year = year;

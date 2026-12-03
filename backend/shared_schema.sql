@@ -50,6 +50,17 @@ CREATE TABLE IF NOT EXISTS shared_entry_private (
     FOREIGN KEY (account_id,entry_id) REFERENCES shared_entries(account_id,id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS shared_entry_private_user ON shared_entry_private(user_id);
+CREATE TABLE IF NOT EXISTS shared_transfers (
+    account_id text NOT NULL,
+    entry_id text NOT NULL,
+    user_id text REFERENCES users(id) ON DELETE SET NULL,
+    transaction_id text NOT NULL,
+    personal_account_id text NOT NULL,
+    PRIMARY KEY (account_id,entry_id),
+    UNIQUE (user_id,transaction_id),
+    FOREIGN KEY (account_id,entry_id) REFERENCES shared_entries(account_id,id) ON DELETE CASCADE
+);
+ALTER TABLE shared_transfers ENABLE ROW LEVEL SECURITY;
 
 GRANT SELECT ON shared_members TO mysold_shared_client;
 GRANT SELECT ON shared_accounts TO mysold_shared_client;

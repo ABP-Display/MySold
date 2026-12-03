@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
+import 'package:mysold/widgets/legal_acceptance_notice.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -287,6 +288,10 @@ class _RegisterFlowState extends State<Register> {
                   ),
                 ],
                 const SizedBox(height: 28),
+                if (_step == 2) ...[
+                  LegalAcceptanceNotice(enabled: !_busy),
+                  const SizedBox(height: 12),
+                ],
                 FilledButton(
                   onPressed: _busy ? null : _continue,
                   style: FilledButton.styleFrom(

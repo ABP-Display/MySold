@@ -681,7 +681,11 @@ class _SharedAccountPageState extends State<SharedAccountPage> {
             : context.tr(income ? 'Revenu' : 'Dépense'),
       ),
       subtitle: Text(
-        '${DateFormat.yMd(Localizations.localeOf(context).toString()).format(DateTime.parse(entry['date'] as String))} · ${context.tr(income ? 'Revenu' : 'Dépense')}',
+        '${DateFormat.yMd(Localizations.localeOf(context).toString()).format(DateTime.parse(entry['date'] as String))} · ${context.tr(entry['linkedTransfer'] == true
+            ? 'Transfert'
+            : income
+            ? 'Revenu'
+            : 'Dépense')}',
       ),
       trailing: Text(
         _amount(

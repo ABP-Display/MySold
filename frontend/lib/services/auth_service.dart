@@ -37,6 +37,10 @@ class AuthService {
       });
     } on MfaRequired {
       rethrow;
+    } on PasswordChangeRequired {
+      rethrow;
+    } on ApiException {
+      rethrow;
     } catch (e) {
       AppLogger.error('Login failed', error: e);
       return null;

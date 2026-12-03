@@ -12,6 +12,8 @@ import 'package:mysold/services/budget_service.dart';
 import 'package:mysold/l10n/app_localizations.dart';
 import 'package:mysold/providers/user_data_provider.dart';
 import 'package:mysold/widgets/investment_asset_options.dart';
+import 'package:mysold/models/shared_operation_account.dart';
+import 'package:mysold/services/shared_accounts_service.dart';
 
 /// --- DIALOG PRINCIPAL POUR CHOISIR LE TYPE ---
 Future<void> showAddOperationDialog(BuildContext context) async {
@@ -62,6 +64,16 @@ class _AddTransferDialogState extends State<AddTransferDialog> {
   Map<String, String> _investmentTypes = {};
 
   bool _isSaving = false;
+  final _requestId = newDocumentId();
+  Map<String, SharedOperationAccount> _shared = {};
+  Map<String, String> get _selectable => {
+    ..._accounts,
+    if (!_isInvestmentWithdrawal)
+      for (final entry in _shared.entries)
+        if (_oldTransaction == null ||
+            _oldTransaction!.sharedAccountId == entry.value.id)
+          entry.key: entry.value.name,
+  };
 
   double _parseMoney(String value) {
     final parsed = double.tryParse(value.trim().replaceAll(',', '.')) ?? 0;
@@ -86,6 +98,7 @@ class _AddTransferDialogState extends State<AddTransferDialog> {
     final userId = LocalAuth.instance.currentUser?.uid;
     if (userId == null) return;
     final references = context.read<UserDataProvider>();
+    final shared = await SharedAccountsService.operationAccounts();
     final comptes = {...await references.getManualAccounts()};
     final old = _oldTransaction;
     if (old != null) {
@@ -124,13 +137,17 @@ class _AddTransferDialogState extends State<AddTransferDialog> {
     if (!mounted) return;
     setState(() {
       _accounts = comptes;
+      _shared = {
+        for (final a in shared)
+          if (a.canWrite) a.selectionKey: a,
+      };
       _investments = investments;
       _investmentHoldingAccounts = holdingAccounts;
       _investmentTypes = investmentTypes;
-      _sourceAccountId ??= comptes.keys.firstOrNull;
-      _destinationAccountId ??= comptes.keys.length > 1
-          ? comptes.keys.elementAt(1)
-          : comptes.keys.firstOrNull;
+      _sourceAccountId ??= _selectable.keys.firstOrNull;
+      _destinationAccountId ??= _selectable.keys
+          .where((id) => id != _sourceAccountId)
+          .firstOrNull;
       _sourceInvestmentId = investments.containsKey(_sourceInvestmentId)
           ? _sourceInvestmentId
           : investments.keys.firstOrNull;
@@ -148,7 +165,7 @@ class _AddTransferDialogState extends State<AddTransferDialog> {
   }
 
   void _save() async {
-    if (!_formKey.currentState!.validate()) return;
+    if (_isSaving || !_formKey.currentState!.validate()) return;
     if (_isInvestmentWithdrawal) {
       await _saveInvestmentWithdrawal();
       return;
@@ -174,7 +191,7 @@ class _AddTransferDialogState extends State<AddTransferDialog> {
     setState(() => _isSaving = true);
 
     final montant = _parseMoney(_amountCtrl.text);
-    if (montant <= 0) {
+    if (!montant.isFinite || montant <= 0) {
       setState(() => _isSaving = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -191,7 +208,44 @@ class _AddTransferDialogState extends State<AddTransferDialog> {
     final service = BudgetService(userId: userId);
 
     try {
-      if (_oldTransaction == null) {
+      final sourceShared = _shared[_sourceAccountId];
+      final targetShared = _shared[_destinationAccountId];
+      if (sourceShared != null ||
+          targetShared != null ||
+          _oldTransaction?.isSharedTransfer == true) {
+        if (sourceShared != null && targetShared != null) {
+          throw Exception(
+            context.tr(
+              'Sélectionnez un compte personnel et un compte partagé.',
+            ),
+          );
+        }
+        final shared = sourceShared ?? targetShared;
+        if (shared == null)
+          throw Exception(
+            context.tr(
+              'Sélectionnez un compte personnel et un compte partagé.',
+            ),
+          );
+        if (_oldTransaction != null && !_oldTransaction!.isSharedTransfer) {
+          throw Exception(
+            context.tr(
+              'Créez un nouveau transfert pour utiliser un compte partagé.',
+            ),
+          );
+        }
+        await SharedAccountsService.transfer(
+          action: _oldTransaction == null ? 'create' : 'update',
+          accountId: shared.id,
+          id: _oldTransaction?.sharedTransferId ?? _requestId,
+          personalAccountId: sourceShared == null
+              ? _sourceAccountId
+              : _destinationAccountId,
+          toShared: targetShared != null,
+          amount: montant,
+          date: _selectedDate,
+        );
+      } else if (_oldTransaction == null) {
         await service.addTransfer(
           amount: montant,
           date: _selectedDate,
@@ -299,7 +353,7 @@ class _AddTransferDialogState extends State<AddTransferDialog> {
   }
 
   String _errorMessage(Object error) {
-    return error.toString().replaceFirst('Exception: ', '');
+    return context.tr(error.toString().replaceFirst('Exception: ', ''));
   }
 
   @override
@@ -333,7 +387,13 @@ class _AddTransferDialogState extends State<AddTransferDialog> {
                     children: [
                       Expanded(
                         child: ChoiceChip(
-                          label: Text(context.tr('Compte a compte')),
+                          tooltip: context.tr('Compte à compte'),
+                          avatar: const Icon(
+                            Icons.account_balance_wallet_outlined,
+                            size: 18,
+                          ),
+                          showCheckmark: false,
+                          label: Text(context.tr('Comptes')),
                           selected: !_isInvestmentWithdrawal,
                           onSelected: (_) => setState(() {
                             _isInvestmentWithdrawal = false;
@@ -343,12 +403,19 @@ class _AddTransferDialogState extends State<AddTransferDialog> {
                       const SizedBox(width: 8),
                       Expanded(
                         child: ChoiceChip(
-                          label: Text(context.tr('Actif vers compte')),
+                          tooltip: context.tr('Actif vers compte'),
+                          avatar: const Icon(Icons.trending_down, size: 18),
+                          showCheckmark: false,
+                          label: Text(context.tr('Actifs')),
                           selected: _isInvestmentWithdrawal,
                           onSelected: (_) => setState(() {
                             _isInvestmentWithdrawal = true;
-                            _destinationAccountId ??=
-                                _accounts.keys.firstOrNull;
+                            if (!_selectable.containsKey(
+                              _destinationAccountId,
+                            )) {
+                              _destinationAccountId =
+                                  _accounts.keys.firstOrNull;
+                            }
                           }),
                         ),
                       ),
@@ -371,7 +438,8 @@ class _AddTransferDialogState extends State<AddTransferDialog> {
                       return context.tr('Entrer un montant');
                     }
                     final parsed = double.tryParse(v.replaceAll(',', '.'));
-                    if (parsed == null) return context.tr('Montant invalide');
+                    if (parsed == null || !parsed.isFinite)
+                      return context.tr('Montant invalide');
                     return null;
                   },
                 ),
@@ -417,13 +485,19 @@ class _AddTransferDialogState extends State<AddTransferDialog> {
                   )
                 else
                   AppSelectField<String>(
-                    value: _accounts.containsKey(_sourceAccountId)
+                    value: _selectable.containsKey(_sourceAccountId)
                         ? _sourceAccountId
                         : null,
                     hint: context.tr('Selectionner un compte'),
-                    options: _accounts.entries
+                    options: _selectable.entries
                         .map(
-                          (e) => AppSelectOption(value: e.key, label: e.value),
+                          (e) => AppSelectOption(
+                            value: e.key,
+                            label: e.value,
+                            icon: _shared.containsKey(e.key)
+                                ? Icons.group_outlined
+                                : Icons.account_balance_wallet_outlined,
+                          ),
                         )
                         .toList(),
                     onChanged: (v) {
@@ -442,17 +516,27 @@ class _AddTransferDialogState extends State<AddTransferDialog> {
                   ),
                 const SizedBox(height: 12),
                 AppSelectField<String>(
-                  value: _accounts.containsKey(_destinationAccountId)
+                  value: _selectable.containsKey(_destinationAccountId)
                       ? _destinationAccountId
                       : null,
                   hint: context.tr('Selectionner un compte'),
-                  options: _accounts.entries
+                  options: _selectable.entries
                       .where(
                         (e) =>
                             _isInvestmentWithdrawal ||
-                            e.key != _sourceAccountId,
+                            (e.key != _sourceAccountId &&
+                                (!_shared.containsKey(_sourceAccountId) ||
+                                    !_shared.containsKey(e.key))),
                       )
-                      .map((e) => AppSelectOption(value: e.key, label: e.value))
+                      .map(
+                        (e) => AppSelectOption(
+                          value: e.key,
+                          label: e.value,
+                          icon: _shared.containsKey(e.key)
+                              ? Icons.group_outlined
+                              : Icons.account_balance_wallet_outlined,
+                        ),
+                      )
                       .toList(),
                   onChanged: (v) => setState(() => _destinationAccountId = v),
                   validator: (v) => v == null
@@ -462,7 +546,7 @@ class _AddTransferDialogState extends State<AddTransferDialog> {
                   icon: Icons.account_balance_wallet_outlined,
                 ),
                 const SizedBox(height: 20),
-                if (!_isInvestmentWithdrawal && _accounts.length < 2)
+                if (!_isInvestmentWithdrawal && _selectable.length < 2)
                   Padding(
                     padding: const EdgeInsets.only(top: 8.0),
                     child: Text(

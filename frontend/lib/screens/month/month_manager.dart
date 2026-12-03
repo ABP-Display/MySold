@@ -975,6 +975,16 @@ class _MonthManagerState extends State<MonthManagerScreen> {
     _accountIds = {
       ...references.accounts,
       for (final account in _sharedAccounts) account.selectionKey: account.name,
+      for (final tx in _transactions)
+        if (tx.isSharedTransfer) ...{
+          if (tx.sharedAccountId != null &&
+              !_sharedAccounts.any((a) => a.id == tx.sharedAccountId))
+            'shared:${tx.sharedAccountId}':
+                tx.sharedAccountName ?? _t('Partagé'),
+          for (final id in [tx.fromAccountId, tx.toAccountId])
+            if (id?.startsWith('shared-member:') == true)
+              id!: tx.sharedActorName ?? _t('Membre'),
+        },
     };
     _investmentIds = references.investments;
     _investmentTypes = references.investmentTypes;

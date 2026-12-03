@@ -11,6 +11,7 @@ import 'package:mysold/screens/settings/currency_provider.dart';
 import 'package:mysold/screens/settings/privacy_provider.dart';
 import 'package:mysold/widgets/transactions/dialog/add_transfer_dialog.dart';
 import 'package:mysold/widgets/transactions/dialog/transaction_delete_dialog.dart';
+import 'package:mysold/services/shared_accounts_service.dart';
 
 class TransferTransactionTile extends StatelessWidget {
   final TransactionModel t;
@@ -45,6 +46,8 @@ class TransferTransactionTile extends StatelessWidget {
     return AppOperationCard(
       title: isInvestmentWithdrawal
           ? context.tr('Retrait investissement')
+          : t.description.isEmpty
+          ? context.tr('Transfert')
           : t.description,
       subtitle: '$fromAccount → $toAccount · $formattedDate',
       amount: privacy.money(t.amount.abs(), currency),
@@ -125,36 +128,37 @@ class TransferTransactionTile extends StatelessWidget {
                   privacy.money(t.amount.abs(), currency),
                 ),
                 const SizedBox(height: 18),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        icon: const Icon(Icons.edit_outlined),
-                        label: Text(context.tr('Modifier')),
-                        onPressed: () async {
-                          Navigator.pop(ctx);
-                          final result = await showDialog(
-                            context: context,
-                            builder: (_) =>
-                                AddTransferDialog(existingTransfer: t),
-                          );
-                          if (result == true) onChanged();
-                        },
+                if (!t.isSharedTransfer || t.sharedAccount == null)
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          icon: const Icon(Icons.edit_outlined),
+                          label: Text(context.tr('Modifier')),
+                          onPressed: () async {
+                            Navigator.pop(ctx);
+                            final result = await showDialog(
+                              context: context,
+                              builder: (_) =>
+                                  AddTransferDialog(existingTransfer: t),
+                            );
+                            if (result == true) onChanged();
+                          },
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: FilledButton.tonalIcon(
-                        icon: const Icon(Icons.delete_outline),
-                        label: Text(context.tr('Supprimer')),
-                        onPressed: () {
-                          Navigator.pop(ctx);
-                          _confirmDelete(context);
-                        },
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: FilledButton.tonalIcon(
+                          icon: const Icon(Icons.delete_outline),
+                          label: Text(context.tr('Supprimer')),
+                          onPressed: () {
+                            Navigator.pop(ctx);
+                            _confirmDelete(context);
+                          },
+                        ),
                       ),
-                    ),
-                  ],
-                ),
+                    ],
+                  ),
               ],
             ),
           ),
@@ -192,7 +196,13 @@ class TransferTransactionTile extends StatelessWidget {
       confirmTransactionDeletion(
         context,
         confirmation: 'Voulez-vous vraiment supprimer ce transfert ?',
-        delete: (service) => service.deleteTransfer(t),
+        delete: (service) => t.isSharedTransfer
+            ? SharedAccountsService.transfer(
+                action: 'delete',
+                accountId: t.sharedAccountId!,
+                id: t.sharedTransferId!,
+              )
+            : service.deleteTransfer(t),
         onChanged: onChanged,
       );
 }

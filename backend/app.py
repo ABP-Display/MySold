@@ -24,6 +24,7 @@ from investment_categories import validate_categories, category_ids
 from encryption import INDEX_FIELDS, migrate_encryption, vault
 from public_site import site, public_page
 from shared_accounts import configure_shared
+from password_recovery import configure_recovery
 
 UTC = timezone.utc
 SESSION_LIFETIME = timedelta(days=90)
@@ -127,7 +128,8 @@ def session_user(db):
     if not token or len(token) > 128:
         return None
     return db.execute('''SELECT u.id, u.email, s.verified_at, s.expires_at FROM sessions s
-        JOIN users u ON u.id = s.user_id WHERE s.token_hash = %s AND s.expires_at > now()''',
+        JOIN users u ON u.id = s.user_id WHERE s.token_hash = %s AND s.expires_at > now()
+        AND u.temporary_password_expires_at IS NULL''',
                       (digest(token),)).fetchone()
 
 
@@ -143,7 +145,7 @@ def authenticated(function):
     return wrapped
 
 
-def cookie_response(user, db=None):
+def cookie_response(user, db=None, mfa_recommended=False):
     token = secrets.token_urlsafe(32)
     expires_at = now() + SESSION_LIFETIME
     def store(connection):
@@ -156,7 +158,7 @@ def cookie_response(user, db=None):
     else:
         store(db)
     response = jsonify(user={'uid': user['id'], 'email': user['email']},
-                       expiresAt=expires_at.isoformat())
+                       expiresAt=expires_at.isoformat(), mfaRecommended=mfa_recommended)
     response.set_cookie('mysold_session', token, httponly=True, samesite='Strict',
                         secure=(os.getenv('COOKIE_SECURE', 'true').lower() == 'true'
                                 or request.headers.get('Origin', '').startswith('https://')),
@@ -239,6 +241,8 @@ def login():
         valid = check_password_hash(user['password_hash'] if user else DUMMY_HASH, password)
         if not user or not valid:
             raise Problem('Adresse e-mail ou mot de passe incorrect.', 'invalid-credentials', 401)
+        if user['temporary_password_expires_at'] and user['temporary_password_expires_at'] <= now():
+            raise Problem('Mot de passe temporaire expiré. Contactez l’administrateur.', 'temporary-expired', 401)
         factor = db.execute('SELECT secret FROM mfa WHERE user_id=%s', (user['id'],)).fetchone()
         if factor and factor['secret']:
             challenge = secrets.token_urlsafe(32)
@@ -246,11 +250,13 @@ def login():
             db.execute('INSERT INTO mfa_challenges(token_hash,user_id,expires_at) VALUES (%s,%s,%s)',
                        (digest(challenge), user['id'], now() + timedelta(minutes=5)))
             return jsonify(mfa_required=True, challenge=challenge)
+        if user['temporary_password_expires_at']:
+            return jsonify(password_change_required=True, challenge=issue_password_change(db, user, temporary=True))
         profile = load(db, user['id'], 'user')
         if profile is not None:
             profile['lastConnection'] = timestamp()
             save(db, user['id'], 'user', profile)
-        return cookie_response(user, db)
+        return cookie_response(user, db, mfa_recommended=True)
 
 
 def consume_mfa_code(db, uid, factor, code):
@@ -285,6 +291,11 @@ def mfa_verify():
         if not pending or not factor or not factor['secret'] or not consume_mfa_code(db, user['id'], factor, code):
             raise Problem('Code incorrect ou déjà utilisé.', 'invalid-mfa', 401)
         db.execute('DELETE FROM mfa_challenges WHERE user_id=%s', (user['id'],))
+        current = db.execute('SELECT * FROM users WHERE id=%s', (user['id'],)).fetchone()
+        if current['temporary_password_expires_at']:
+            if current['temporary_password_expires_at'] <= now():
+                raise Problem('Mot de passe temporaire expiré. Contactez l’administrateur.', 'temporary-expired', 401)
+            return jsonify(password_change_required=True, challenge=issue_password_change(db, current, temporary=True))
         profile = load(db, user['id'], 'user')
         if profile is not None:
             profile['lastConnection'] = timestamp()
@@ -799,6 +810,11 @@ def commit():
         path = local_path(operation.get('path'))
         action = operation.get('action')
         old = load(db, uid, path)
+        if path.startswith('transactions/') and (
+                (old or {}).get('sharedTransferId') or
+                (isinstance(operation.get('data'), dict) and any(key in operation['data']
+                    for key in ('sharedTransferId','sharedAccountId','sharedAccountName')))):
+            raise Problem('Modifiez ce transfert depuis le compte de son auteur.', 'linked-transfer', 409)
         originals.setdefault(path, copy.deepcopy(old))
         if action == 'delete':
             if path == 'user':
@@ -911,7 +927,9 @@ def annual_analysis():
     return jsonify(result)
 
 
-configure_shared(app, authenticated, body, Problem, rate_limit, load)
+configure_shared(app, authenticated, body, Problem, rate_limit, load, save)
+issue_password_change = configure_recovery(app, connect, body, credentials, Problem,
+                                          rate_limit, load, load_factor, now, digest)
 
 
 if __name__ == '__main__':

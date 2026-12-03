@@ -11,6 +11,11 @@ class MfaRequired implements Exception {
   const MfaRequired(this.challenge);
 }
 
+class PasswordChangeRequired implements Exception {
+  final String challenge;
+  const PasswordChangeRequired(this.challenge);
+}
+
 class User {
   final String uid;
   final String email;
@@ -26,6 +31,7 @@ class LocalAuth {
   Timer? _expiryTimer;
   DateTime? _expiresAt;
   User? currentUser;
+  bool pendingMfaReminder = false;
 
   Stream<void> get sessionExpired => _expired.stream;
 
@@ -54,6 +60,8 @@ class LocalAuth {
   void _accept(Map<String, dynamic> response) {
     final value = response['user'];
     currentUser = value == null ? null : User(value['uid'], value['email']);
+    pendingMfaReminder =
+        currentUser != null && response['mfaRecommended'] == true;
     _expiresAt = DateTime.tryParse(response['expiresAt']?.toString() ?? '');
     DocumentStore.instance.clear();
     _changes.add(currentUser);
@@ -69,6 +77,9 @@ class LocalAuth {
     final result = await ApiClient.instance.request('auth/$action', data);
     if (result['mfa_required'] == true) {
       throw MfaRequired(result['challenge'] as String);
+    }
+    if (result['password_change_required'] == true) {
+      throw PasswordChangeRequired(result['challenge'] as String);
     }
     _accept(result);
     return currentUser!;

@@ -12,6 +12,7 @@ import 'package:mysold/data/api_client.dart';
 import 'package:mysold/widgets/credential_autofill.dart';
 import 'package:mysold/services/public_documents.dart';
 import 'package:mysold/screens/settings/legal_document_page.dart';
+import 'package:mysold/screens/settings/password_recovery_page.dart';
 
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key});
@@ -30,30 +31,30 @@ class _LoginPageState extends State<LoginPage> {
   bool loading = false;
   bool obscurePassword = true;
   String? _error;
+  final _emailFocus = FocusNode();
+  final _passwordFocus = FocusNode();
 
-  void _showLegalNotice(String title, String body) {
-    showDialog<void>(
-      context: context,
-      builder: (dialogContext) => Theme(
-        data: AuthPalette.theme,
-        child: AlertDialog(
-          title: Text(dialogContext.tr(title)),
-          content: SingleChildScrollView(child: Text(dialogContext.tr(body))),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: Text(dialogContext.tr('Fermer')),
-            ),
-          ],
-        ),
+  Future<void> _openPasswordResetDialog({String? challenge}) async {
+    final changed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => PasswordRecoveryPage(challenge: challenge),
       ),
     );
+    if (!mounted) return;
+    if (changed == true) {
+      passwordController.clear();
+      _mfaCode.clear();
+      setState(() {
+        _challenge = null;
+        _error = null;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(context.tr('Mot de passe modifié. Reconnectez-vous.')),
+        ),
+      );
+    }
   }
-
-  void _openPasswordResetDialog() => _showLegalNotice(
-    'Mot de passe oublié',
-    'Contactez la personne qui administre votre instance MySold pour réinitialiser votre mot de passe.',
-  );
 
   Future<void> _signIn() async {
     CredentialAutofillScope.sync();
@@ -86,6 +87,15 @@ class _LoginPageState extends State<LoginPage> {
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(builder: (_) => const EnterPinPage()),
       );
+    } on PasswordChangeRequired catch (change) {
+      if (mounted) {
+        setState(() {
+          _challenge = null;
+          _mfaCode.clear();
+          passwordController.clear();
+        });
+        await _openPasswordResetDialog(challenge: change.challenge);
+      }
     } on MfaRequired catch (factor) {
       if (mounted)
         setState(() {
@@ -267,7 +277,16 @@ class _LoginPageState extends State<LoginPage> {
                         autocomplete: 'username',
                         obscure: false,
                         child: TextFormField(
+                          key: const ValueKey('login-email'),
                           controller: emailController,
+                          focusNode: _emailFocus,
+                          onTapAlwaysCalled: true,
+                          onTap: () {
+                            _emailFocus.requestFocus();
+                            SystemChannels.textInput.invokeMethod<void>(
+                              'TextInput.show',
+                            );
+                          },
                           enabled: !loading,
                           keyboardType: TextInputType.emailAddress,
                           autofillHints: const [AutofillHints.username],
@@ -296,7 +315,16 @@ class _LoginPageState extends State<LoginPage> {
                         autocomplete: 'current-password',
                         obscure: obscurePassword,
                         child: TextFormField(
+                          key: const ValueKey('login-password'),
                           controller: passwordController,
+                          focusNode: _passwordFocus,
+                          onTapAlwaysCalled: true,
+                          onTap: () {
+                            _passwordFocus.requestFocus();
+                            SystemChannels.textInput.invokeMethod<void>(
+                              'TextInput.show',
+                            );
+                          },
                           enabled: !loading,
                           obscureText: obscurePassword,
                           autofillHints: const [AutofillHints.password],
@@ -336,7 +364,9 @@ class _LoginPageState extends State<LoginPage> {
                       Align(
                         alignment: Alignment.centerRight,
                         child: TextButton(
-                          onPressed: loading ? null : _openPasswordResetDialog,
+                          onPressed: loading
+                              ? null
+                              : () => _openPasswordResetDialog(),
                           child: Text(context.tr('Mot de passe oublie ?')),
                         ),
                       ),
@@ -418,10 +448,6 @@ class _LoginPageState extends State<LoginPage> {
           const SizedBox(height: 22),
           const Divider(color: AuthPalette.border),
           const SizedBox(height: 10),
-          _LegalNotice(
-            onTermsTap: () => LegalDocument.terms.open(context),
-            onPrivacyTap: () => LegalDocument.privacy.open(context),
-          ),
           Wrap(
             alignment: WrapAlignment.center,
             children: [
@@ -445,35 +471,8 @@ class _LoginPageState extends State<LoginPage> {
     emailController.dispose();
     passwordController.dispose();
     _mfaCode.dispose();
+    _emailFocus.dispose();
+    _passwordFocus.dispose();
     super.dispose();
   }
-}
-
-class _LegalNotice extends StatelessWidget {
-  final VoidCallback onTermsTap;
-  final VoidCallback onPrivacyTap;
-  const _LegalNotice({required this.onTermsTap, required this.onPrivacyTap});
-
-  @override
-  Widget build(BuildContext context) => Wrap(
-    alignment: WrapAlignment.center,
-    crossAxisAlignment: WrapCrossAlignment.center,
-    children: [
-      Text(
-        context.tr('En continuant, vous acceptez les'),
-        textAlign: TextAlign.center,
-        style: const TextStyle(color: AuthPalette.muted, fontSize: 12),
-      ),
-      TextButton(onPressed: onTermsTap, child: Text(context.tr('CGU'))),
-      Text(
-        context.tr('et la'),
-        style: const TextStyle(color: AuthPalette.muted, fontSize: 12),
-      ),
-      TextButton(
-        onPressed: onPrivacyTap,
-        child: Text(context.tr('Politique de confidentialité')),
-      ),
-      const Text('.', style: TextStyle(color: AuthPalette.muted, fontSize: 12)),
-    ],
-  );
 }

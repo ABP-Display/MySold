@@ -10,6 +10,17 @@ CREATE TABLE IF NOT EXISTS sessions (
     expires_at timestamptz NOT NULL,
     verified_at timestamptz
 );
+ALTER TABLE users ADD COLUMN IF NOT EXISTS temporary_password_expires_at timestamptz;
+CREATE TABLE IF NOT EXISTS password_challenges (
+    token_hash text PRIMARY KEY,
+    user_id text REFERENCES users(id) ON DELETE CASCADE,
+    stage text NOT NULL CHECK (stage IN ('phone','pin','totp','password')),
+    credential_fingerprint text NOT NULL,
+    expires_at timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS password_challenge_user ON password_challenges(user_id);
+ALTER TABLE password_challenges DROP CONSTRAINT IF EXISTS password_challenges_stage_check;
+ALTER TABLE password_challenges ADD CONSTRAINT password_challenges_stage_check CHECK (stage IN ('phone','pin','totp','password'));
 CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
 CREATE TABLE IF NOT EXISTS documents (
     user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,

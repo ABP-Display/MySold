@@ -11,6 +11,7 @@ import 'package:pin_code_fields/pin_code_fields.dart';
 import 'package:mysold/l10n/app_localizations.dart';
 import 'package:mysold/login_page.dart';
 import 'package:mysold/main.dart';
+import 'package:mysold/screens/settings/mfa_settings_page.dart';
 
 class EnterPinPage extends StatefulWidget {
   const EnterPinPage({super.key});
@@ -75,10 +76,7 @@ class _EnterPinPageState extends State<EnterPinPage> {
 
       if (!mounted) return;
       setState(() => loading = false);
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(builder: (_) => const HomeScreen()),
-      );
+      await _continueToHome();
       return;
     }
 
@@ -86,10 +84,7 @@ class _EnterPinPageState extends State<EnterPinPage> {
     setState(() => loading = false);
 
     if (enteredHashedPin == storedHashedPin) {
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(builder: (_) => const HomeScreen()),
-      );
+      await _continueToHome();
     } else {
       setState(() => errorText = context.tr('PIN incorrect'));
     }
@@ -101,6 +96,48 @@ class _EnterPinPageState extends State<EnterPinPage> {
     Navigator.pushReplacement(
       context,
       MaterialPageRoute(builder: (_) => const LoginPage()),
+    );
+  }
+
+  Future<void> _continueToHome() async {
+    final auth = LocalAuth.instance;
+    if (auth.pendingMfaReminder) {
+      auth.pendingMfaReminder = false;
+      final activate = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          scrollable: true,
+          title: Text(ctx.tr('Protégez votre compte')),
+          content: Text(
+            ctx.tr(
+              'Activez la double authentification (TOTP). Elle protège vos connexions et, avec votre téléphone et votre PIN, permet de récupérer votre compte si vous oubliez votre mot de passe. Sans elle, l’aide de l’administrateur sera nécessaire.',
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(ctx.tr('Plus tard')),
+            ),
+            FilledButton.icon(
+              onPressed: () => Navigator.pop(ctx, true),
+              icon: const Icon(Icons.shield_outlined),
+              label: Text(ctx.tr('Activer le TOTP')),
+            ),
+          ],
+        ),
+      );
+      if (!mounted) return;
+      if (activate == true) {
+        await Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const MfaSettingsPage()),
+        );
+      }
+    }
+    if (!mounted) return;
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(builder: (_) => const HomeScreen()),
     );
   }
 

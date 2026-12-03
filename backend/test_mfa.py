@@ -87,6 +87,7 @@ class MfaTests(unittest.TestCase):
         client = app.test_client()
         result = self.post('login', {'email': 'mfa@example.test', 'password': PASSWORD}, client)
         self.assertIn('user', result.json)
+        self.assertTrue(result.json['mfaRecommended'])
         self.assertNotIn('mfa_required', result.json)
         self.assertEqual(client.get('/api/auth/session').json['user']['uid'], self.uid)
 

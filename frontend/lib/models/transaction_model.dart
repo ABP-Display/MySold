@@ -18,6 +18,8 @@ class TransactionModel {
   final SharedOperationAccount? sharedAccount;
   final String? sharedActorName;
   final String? sharedDescription;
+  final String? sharedTransferId, sharedAccountId, sharedAccountName;
+  bool get isSharedTransfer => sharedTransferId != null;
 
   TransactionModel({
     this.id,
@@ -36,6 +38,9 @@ class TransactionModel {
     this.sharedAccount,
     this.sharedActorName,
     this.sharedDescription,
+    this.sharedTransferId,
+    this.sharedAccountId,
+    this.sharedAccountName,
   });
 
   static double _roundMoney(double value) {
@@ -67,6 +72,9 @@ class TransactionModel {
       date: (data['date'] as Timestamp).toDate(),
       description: data['description'] ?? '',
       type: data['type'] ?? '',
+      sharedTransferId: data['sharedTransferId'] as String?,
+      sharedAccountId: data['sharedAccountId'] as String?,
+      sharedAccountName: data['sharedAccountName'] as String?,
       //accountId: data['accountId'] is DocumentReference ? (data['accountId'] as DocumentReference).id : data['accountId'],
       categoryId: data['categoryId'] is DocumentReference
           ? (data['categoryId'] as DocumentReference).id
@@ -118,6 +126,9 @@ class TransactionModel {
       sharedAccount: sharedAccount,
       sharedActorName: sharedActorName,
       sharedDescription: sharedDescription,
+      sharedTransferId: sharedTransferId,
+      sharedAccountId: sharedAccountId,
+      sharedAccountName: sharedAccountName,
     );
   }
 }

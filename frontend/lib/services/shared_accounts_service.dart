@@ -1,4 +1,5 @@
 import 'package:mysold/data/api_client.dart';
+import 'package:mysold/data/document_store.dart';
 import 'package:mysold/models/shared_operation_account.dart';
 import 'package:mysold/models/transaction_model.dart';
 
@@ -100,7 +101,10 @@ class SharedAccountsService {
         in (result['entries'] as List).cast<Map<String, dynamic>>()) {
       final account = byId[data['accountId']];
       if (account == null) continue;
-      final type = data['kind'] as String;
+      if (data['ownTransfer'] == true) continue;
+      final linked = data['linkedTransfer'] == true;
+      final type = linked ? 'transfer' : data['kind'] as String;
+      final external = 'shared-member:${data['actorId']}';
       entries.add(
         TransactionModel(
           id: data['id'] as String,
@@ -111,7 +115,15 @@ class SharedAccountsService {
           categoryId:
               data['categoryId'] as String? ??
               SharedOperationAccount.categoryKey(type),
-          fromAccountId: account.selectionKey,
+          fromAccountId: linked && data['kind'] == 'income'
+              ? external
+              : account.selectionKey,
+          toAccountId: linked
+              ? (data['kind'] == 'income' ? account.selectionKey : external)
+              : null,
+          sharedTransferId: linked ? data['id'] as String : null,
+          sharedAccountId: linked ? account.id : null,
+          sharedAccountName: linked ? account.name : null,
           sharedAccount: account,
           sharedActorName: data['actorName'] as String?,
           sharedDescription: data['sharedDescription'] as String?,
@@ -148,5 +160,31 @@ class SharedAccountsService {
     String id,
   ) async {
     await request('delete-entry', {'accountId': account.id, 'entryId': id});
+  }
+
+  static Future<void> transfer({
+    required String action,
+    required String accountId,
+    required String id,
+    String? personalAccountId,
+    bool toShared = true,
+    double? amount,
+    DateTime? date,
+  }) async {
+    String two(int value) => value.toString().padLeft(2, '0');
+    await ApiClient.instance.request('shared/transfers', {
+      'action': action,
+      'accountId': accountId,
+      if (action == 'create') 'requestId': id else 'entryId': id,
+      if (action != 'delete') ...{
+        'personalAccountId': personalAccountId,
+        'direction': toShared ? 'to-shared' : 'to-personal',
+        'amountCents': (amount! * 100).round(),
+        'date': '${date!.year}-${two(date.month)}-${two(date.day)}',
+        'utcOffsetMinutes': date.timeZoneOffset.inMinutes,
+        'description': 'Transfert',
+      },
+    });
+    DocumentStore.instance.clear();
   }
 }

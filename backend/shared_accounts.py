@@ -49,7 +49,7 @@ def shared_scope(db, actor):
         db.execute('RESET ROLE')
 
 
-def configure_shared(app, authenticated, body, Problem, rate_limit, load):
+def configure_shared(app, authenticated, body, Problem, rate_limit, load, save):
     def deny():
         raise Problem('Accès à ce compte partagé refusé.', 'shared-forbidden', 403)
 
@@ -98,7 +98,8 @@ def configure_shared(app, authenticated, body, Problem, rate_limit, load):
         return dict(id=row['id'], accountId=account_id, kind=entry['kind'],
                     amountCents=entry['amountCents'], date=entry['date'],
                     actorId=actor, actorName=name,
-                    sharedDescription=entry.get('sharedDescription', ''))
+                    sharedDescription=entry.get('sharedDescription', ''),
+                    linkedTransfer=entry.get('linkedTransfer') is True)
 
     def impact(entry):
         return entry['amountCents'] * (1 if entry['kind'] == 'income' else -1)
@@ -170,6 +171,7 @@ def configure_shared(app, authenticated, body, Problem, rate_limit, load):
                     private = dict(description=entry.get('description', '') if entry_row['created_by'] == uid else '',
                                    categoryId=None)
                 result.append({**public_entry(key, scope, entry_row, entry), **private,
+                               'ownTransfer': entry.get('linkedTransfer') is True and entry_row['created_by'] == uid,
                                'description': entry.get('sharedDescription') or private.get('description', '')})
             return jsonify(accounts=accounts, entries=result)
         if action == 'create':
@@ -301,6 +303,8 @@ def configure_shared(app, authenticated, body, Problem, rate_limit, load):
                     if not entry_row:
                         raise Problem('Opération introuvable.', 'not-found', 404)
                     previous = json.loads(unseal(key, entry_row['sealed_data'], aad(account_id, entry_id)))
+                    if previous.get('linkedTransfer'):
+                        raise Problem('Modifiez ce transfert depuis le compte de son auteur.', 'linked-transfer', 409)
                 if action == 'delete-entry':
                     if previous is None:
                         raise Problem('Opération introuvable.', 'not-found', 404)
@@ -349,6 +353,13 @@ def configure_shared(app, authenticated, body, Problem, rate_limit, load):
         role = membership(db, uid, account_id)
         if not role or (role != 'owner' and action != 'leave'):
             deny()
+        if action == 'transfer-owner':
+            target = identifier(payload.get('memberId'))
+            if target == uid or not membership(db, target, account_id):
+                raise Problem('Membre introuvable.')
+            # Private/shared transfer writes lock users before shared accounts.
+            if not db.execute('SELECT id FROM users WHERE id=%s FOR UPDATE', (target,)).fetchone():
+                raise Problem('Membre introuvable.')
         row = account_lock(db, account_id)
         role = membership(db, uid, account_id)
         if not row or not role or (role != 'owner' and action != 'leave'):
@@ -401,8 +412,6 @@ def configure_shared(app, authenticated, body, Problem, rate_limit, load):
             elif action == 'revoke':
                 db.execute('DELETE FROM shared_members WHERE account_id=%s AND user_id=%s', (account_id, target))
             else:
-                if not db.execute('SELECT id FROM users WHERE id=%s FOR UPDATE', (target,)).fetchone():
-                    raise Problem('Membre introuvable.')
                 db.execute("UPDATE shared_members SET role='editor' WHERE account_id=%s AND user_id=%s", (account_id, uid))
                 db.execute("UPDATE shared_members SET role='owner' WHERE account_id=%s AND user_id=%s", (account_id, target))
         elif action in ('archive', 'restore', 'delete'):
@@ -419,3 +428,7 @@ def configure_shared(app, authenticated, body, Problem, rate_limit, load):
         else:
             raise Problem('Action inconnue.')
         return jsonify(ok=True)
+
+    from shared_transfers import configure_shared_transfers
+    configure_shared_transfers(app, authenticated, body, Problem, load, save,
+                               membership, account_lock, account_data, MAX_AMOUNT_CENTS)

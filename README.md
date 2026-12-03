@@ -334,6 +334,14 @@ connexion ne sont jamais repris depuis le fichier. Les transactions restaurées
 ne sont pas rejouées une seconde fois sur les soldes exportés. La valeur des
 comptes auto-gérés est recalculée à partir des actifs importés.
 
+Les nouveaux exports utilisent des chemins relatifs, sans UID. Les dates sont
+en UTC et les champs conservent leurs accents, espaces, guillemets, retours à
+la ligne et types, y compris dans les listes et objets imbriqués. Le catalogue
+des catégories d’investissement est fusionné par identifiant : les catégories
+propres au destinataire ne sont pas supprimées. Les archives sont conservées.
+Le PIN, l’adresse de connexion et la configuration TOTP du destinataire restent
+inchangés. Un CSV de rapport de transactions n’est pas un fichier de restauration.
+
 Faire une sauvegarde avant un import : la restauration est progressive, elle ne
 constitue pas une transaction unique sur l’ensemble du fichier. En cas d’arrêt,
 les documents déjà enregistrés restent présents ; les options de doublons
@@ -396,15 +404,83 @@ MFA ; conserver les codes de secours avant de quitter l’écran d’activation.
 Les tables MFA sont ajoutées automatiquement au démarrage de l’API après
 `docker compose up -d --build`, y compris sur une instance existante.
 
-Sans service d’e-mail externe, la récupération d’un compte se fait par
-l’administrateur, sur la machine qui héberge MySold :
+### Mot de passe oublié
+
+Depuis la connexion, **Mot de passe oublié** ouvre une page de récupération :
+e-mail, numéro de téléphone du profil, PIN à six chiffres, code TOTP de l’authentificateur, puis nouveau mot de
+passe saisi deux fois. Le PIN et le TOTP doivent déjà être configurés.
+Les codes de secours TOTP ne remplacent pas le code de l’authentificateur dans
+ce parcours. Sans ces protections, contacter l’administrateur de l’instance.
+L’étape téléphone affiche uniquement les deux premiers et deux derniers chiffres
+du numéro, séparés par des astérisques. Le numéro complet n’est jamais renvoyé.
+Les espaces et séparateurs sont ignorés et les préfixes internationaux `+` et
+`00` sont équivalents ; les formats nationaux ne sont pas convertis en préfixe
+international automatiquement. Il s’agit d’une vérification du numéro connu,
+pas d’une preuve de possession par SMS. L’indice masqué révèle quatre chiffres :
+le point d’accès est donc limité en tentatives, comme les étapes suivantes.
+
+Chaque étape utilise un jeton distinct, à usage unique et valable cinq minutes.
+Les tentatives sont limitées par adresse, utilisateur et jeton. L’écran ne confirme
+pas explicitement l’existence d’une adresse e-mail et affiche aussi un indice
+fictif pour une adresse inconnue. La récupération ne connecte pas
+automatiquement l’utilisateur et ferme ses anciennes sessions.
+
+### Mot de passe temporaire administrateur
+
+Après vérification de l’identité du titulaire, l’administrateur peut générer un
+mot de passe provisoire depuis la machine qui héberge MySold :
 
 ```sh
-docker compose exec api python manage.py reset-password utilisateur@example.fr
+sudo docker compose exec api python manage.py temporary-password utilisateur@example.fr
 ```
 
-Le nouveau mot de passe est demandé sans affichage et toutes les sessions du
-compte sont révoquées. L’administrateur doit vérifier l’identité de la personne.
+La commande affiche une fois un mot de passe aléatoire valable **24 heures**.
+Le transmettre par un canal privé, jamais dans une issue GitHub ou des logs partagés.
+Les anciennes sessions sont révoquées. À la connexion, le titulaire doit saisir et
+confirmer un **nouveau** mot de passe avant de pouvoir accéder à ses données.
+Le TOTP reste demandé s’il est activé ; le PIN n’est ni modifié ni désactivé.
+
+La commande existante `reset-password utilisateur@example.fr` permet également
+de saisir manuellement un mot de passe **temporaire**, sans l’afficher, avec les
+mêmes règles d’expiration et de remplacement obligatoire.
+La migration des tables nécessaires se fait au démarrage de l’API.
+
+Procédure pour l’administrateur :
+1. Vérifier l’identité du titulaire avant toute réinitialisation.
+2. Se placer dans le dossier de l’instance puis exécuter la commande ci-dessus.
+3. Transmettre le mot de passe provisoire par un canal privé ; ne jamais publier
+   la sortie de cette commande dans une capture, un ticket ou une issue.
+4. Le titulaire se connecte avec ce mot de passe, valide son TOTP s’il est activé,
+   puis choisit et confirme un mot de passe différent.
+5. Il se reconnecte avec le nouveau mot de passe. Le PIN et le TOTP restent en place.
+   Si les 24 heures sont écoulées, générer un nouveau mot de passe provisoire :
+   l’ancien mot de passe et ses jetons deviennent inutilisables.
+
+À chaque nouvelle connexion sans TOTP, un rappel après le PIN propose son
+activation. Le choix « Plus tard » reste possible, mais le rappel revient à la
+connexion suivante. Il n’est pas affiché à chaque simple retour de l’application
+depuis l’arrière-plan.
+
+### Transferts entre compte personnel et compte partagé
+
+Dans **Mois → Transferts**, un membre propriétaire ou éditeur peut transférer des
+fonds entre un compte personnel classique et un compte partagé, dans les deux sens.
+La devise doit être identique ; les comptes auto-gérés et archivés sont exclus.
+Les deux soldes sont modifiés dans une même transaction PostgreSQL, avec contrôle
+des fonds et protection contre les doubles envois.
+
+Le titulaire retrouve un transfert dans son historique personnel, pas un revenu
+ou une dépense. Les autres membres voient le mouvement et son auteur, sans accès
+au nom ni à l’identifiant du compte personnel. L’analyse du compte partagé
+comptabilise l’entrée ou la sortie de trésorerie par membre.
+Seul l’auteur peut modifier ou supprimer le transfert lié, tant qu’il conserve
+un droit d’écriture. L’opération ajuste les deux côtés ou n’en modifie aucun.
+Les exports personnels ne constituent pas une sauvegarde restaurable du registre
+partagé : les écritures liées ne peuvent pas être restaurées par import CSV pour
+éviter de créer ou de rejouer un mouvement partagé sans ses contrôles d’accès.
+Si le fichier en contient, une confirmation est demandée avant toute écriture :
+annuler l’import ou continuer en excluant ces transferts. Les autres données
+personnelles peuvent ainsi être restaurées sans modifier le registre partagé.
 
 ## Données persistantes et sauvegardes
 

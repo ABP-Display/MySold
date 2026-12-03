@@ -15,6 +15,7 @@ import 'package:flutter/gestures.dart';
 import 'package:provider/provider.dart';
 
 import 'package:mysold/services/auth_service.dart';
+import 'package:mysold/services/backup_csv.dart';
 import 'package:mysold/l10n/app_localizations.dart';
 import 'package:mysold/login_page.dart';
 import 'package:mysold/providers/user_data_provider.dart';
@@ -172,7 +173,8 @@ class _SecurityPrivacyPageState extends State<SecurityPrivacyPage> {
     final authorized = await SecurityGate.requestPin(
       context,
       title: context.tr('Exporter mes donnees'),
-      message: context.tr('Confirmez votre PIN avant d exporter vos donnees.'),
+      message:
+          '${context.tr('Confirmez votre PIN avant d exporter vos donnees.')}\n\n${context.tr('Le CSV contient les données personnelles, mais pas les comptes partagés ni leurs membres. Les mots de passe et secrets TOTP sont exclus.')}',
     );
     if (!authorized || !mounted) return;
 
@@ -196,6 +198,19 @@ class _SecurityPrivacyPageState extends State<SecurityPrivacyPage> {
         'string',
         '3',
         'Format MySold restaurable sans UID: utiliser documentPath + fieldPath.',
+      ]);
+      lines.add([
+        'meta',
+        '0',
+        '',
+        '',
+        '',
+        '',
+        '',
+        'exportScope',
+        'string',
+        'personal-documents',
+        'Comptes partagés, membres, mots de passe et secrets TOTP exclus. Les transferts liés ne sont pas rejoués à l’import.',
       ]);
       lines.add([
         'meta',
@@ -294,428 +309,6 @@ class _SecurityPrivacyPageState extends State<SecurityPrivacyPage> {
     if (!mounted) return;
     context.read<UserDataProvider>().invalidateReferences();
     context.read<UserDataProvider>().markFinancialDataChanged();
-  }
-
-  List<List<String>> _parseCsv(String source) {
-    final rows = <List<String>>[];
-    var row = <String>[];
-    final cell = StringBuffer();
-    var inQuotes = false;
-
-    for (var i = 0; i < source.length; i++) {
-      final char = source[i];
-      final next = i + 1 < source.length ? source[i + 1] : '';
-
-      if (char == '"') {
-        if (inQuotes && next == '"') {
-          cell.write('"');
-          i++;
-        } else {
-          inQuotes = !inQuotes;
-        }
-        continue;
-      }
-
-      if (!inQuotes && char == ',') {
-        row.add(cell.toString());
-        cell.clear();
-        continue;
-      }
-
-      if (!inQuotes && (char == '\n' || char == '\r')) {
-        if (char == '\r' && next == '\n') i++;
-        row.add(cell.toString());
-        cell.clear();
-        if (row.any((value) => value.isNotEmpty)) rows.add(row);
-        row = <String>[];
-        continue;
-      }
-
-      cell.write(char);
-    }
-
-    row.add(cell.toString());
-    if (row.any((value) => value.isNotEmpty)) rows.add(row);
-    return rows;
-  }
-
-  List<_ImportDocument> _buildImportDocuments(
-    List<List<String>> rows,
-    String currentUid,
-  ) {
-    if (rows.length < 2) return [];
-
-    final header = rows.first;
-    final index = <String, int>{
-      for (var i = 0; i < header.length; i++) header[i]: i,
-    };
-    for (final requiredColumn in [
-      'rowType',
-      'documentPath',
-      'fieldPath',
-      'valueType',
-      'value',
-    ]) {
-      if (!index.containsKey(requiredColumn)) {
-        throw Exception('Colonne manquante: $requiredColumn');
-      }
-    }
-
-    final sourceRoot = _detectSourceRoot(rows, index);
-    final targetRoot = 'users/$currentUid';
-    final documents = <String, _ImportDocument>{};
-
-    for (final row in rows.skip(1)) {
-      final rowType = _cell(row, index, 'rowType');
-      if (rowType != 'document' && rowType != 'field') continue;
-
-      final rawPath = _cell(row, index, 'documentPath');
-      if (rawPath.isEmpty) continue;
-      final documentPath = _remapImportPath(rawPath, sourceRoot, targetRoot);
-      if (!_isSafeImportPath(documentPath, targetRoot)) {
-        throw Exception('Chemin non autorise: $documentPath');
-      }
-
-      final doc = documents.putIfAbsent(
-        documentPath,
-        () => _ImportDocument(path: documentPath),
-      );
-
-      if (rowType != 'field') continue;
-      final fieldPath = _cell(row, index, 'fieldPath');
-      final valueType = _cell(row, index, 'valueType');
-      if (valueType == 'emptyDocument' || fieldPath.isEmpty) continue;
-      if (documentPath == targetRoot &&
-          (!_allowedRootImportFields.contains(fieldPath) ||
-              _protectedRootImportFields.contains(fieldPath))) {
-        continue;
-      }
-
-      doc.data[fieldPath] = _restoreValue(
-        valueType: valueType,
-        value: _cell(row, index, 'value'),
-        sourceRoot: sourceRoot,
-        targetRoot: targetRoot,
-      );
-    }
-
-    final result = documents.values.toList()..sort(_compareImportDocuments);
-    return result;
-  }
-
-  static const _protectedRootImportFields = {
-    'pin',
-    'email',
-    'authProvider',
-    'createdAt',
-    'lastConnection',
-  };
-
-  static const _allowedRootImportFields = {
-    'investmentCategories',
-    'firstName',
-    'lastName',
-    'phone',
-    'theme',
-    'currency',
-    'currencyCode',
-    'language',
-    'languageCode',
-    'reconnectionFrequency',
-    'lockDelayMinutes',
-    'updatedAt',
-  };
-
-  String _cell(List<String> row, Map<String, int> index, String column) {
-    final cellIndex = index[column];
-    if (cellIndex == null || cellIndex >= row.length) return '';
-    return row[cellIndex].trim();
-  }
-
-  String _detectSourceRoot(List<List<String>> rows, Map<String, int> index) {
-    for (final row in rows.skip(1)) {
-      final fieldPath = _cell(row, index, 'fieldPath');
-      if (fieldPath == 'rootUserPath' || fieldPath == 'rootDocumentPath') {
-        final value = _cell(row, index, 'value');
-        if (value == 'user') return '';
-        if (value.startsWith('users/')) return value;
-      }
-    }
-    for (final row in rows.skip(1)) {
-      final path = _cell(row, index, 'documentPath');
-      final parts = path.split('/');
-      if (parts.length >= 2 && parts.first == 'users') {
-        return '${parts[0]}/${parts[1]}';
-      }
-    }
-    return '';
-  }
-
-  String _remapImportPath(String path, String sourceRoot, String targetRoot) {
-    final cleanPath = path.trim().replaceAll('\\', '/');
-    if (cleanPath.isEmpty || cleanPath == 'user' || cleanPath == '.') {
-      return targetRoot;
-    }
-    if (sourceRoot.isNotEmpty && cleanPath == sourceRoot) return targetRoot;
-    if (sourceRoot.isNotEmpty && cleanPath.startsWith('$sourceRoot/')) {
-      return '$targetRoot/${cleanPath.substring(sourceRoot.length + 1)}';
-    }
-    final parts = cleanPath.split('/');
-    if (parts.length >= 2 && parts.first == 'users') {
-      final suffix = parts.skip(2).join('/');
-      return suffix.isEmpty ? targetRoot : '$targetRoot/$suffix';
-    }
-    if (_exportCollections.contains(parts.first)) {
-      return '$targetRoot/$cleanPath';
-    }
-    return cleanPath;
-  }
-
-  bool _isSafeImportPath(String path, String targetRoot) {
-    final parts = path.split('/');
-    if (parts.length.isOdd) return false;
-    if (path == targetRoot) return true;
-    if (!path.startsWith('$targetRoot/')) return false;
-    if (parts.length != 4) return false;
-    return _exportCollections.contains(parts[2]);
-  }
-
-  dynamic _restoreValue({
-    required String valueType,
-    required String value,
-    required String sourceRoot,
-    required String targetRoot,
-  }) {
-    switch (valueType) {
-      case 'null':
-        return null;
-      case 'boolean':
-        return value.toLowerCase() == 'true';
-      case 'integer':
-        return int.tryParse(value) ?? 0;
-      case 'double':
-      case 'number':
-        return double.tryParse(value.replaceAll(',', '.')) ?? 0.0;
-      case 'timestamp':
-        return Timestamp.fromDate(DateTime.parse(value));
-      case 'geoPoint':
-        final jsonValue = _tryJsonDecode(value);
-        if (jsonValue is Map) {
-          return GeoPoint(
-            (jsonValue['latitude'] as num).toDouble(),
-            (jsonValue['longitude'] as num).toDouble(),
-          );
-        }
-        final parts = value.split(',');
-        return GeoPoint(
-          double.tryParse(parts.first.trim()) ?? 0,
-          double.tryParse(parts.length > 1 ? parts[1].trim() : '0') ?? 0,
-        );
-      case 'documentReference':
-        final referencePath = _remapImportPath(value, sourceRoot, targetRoot);
-        if (!_isSafeImportPath(referencePath, targetRoot)) {
-          throw Exception('Reference non autorisee: $referencePath');
-        }
-        return DocumentStore.instance.doc(referencePath);
-      case 'array':
-      case 'map':
-        return _tryJsonDecode(value);
-      default:
-        return value;
-    }
-  }
-
-  dynamic _tryJsonDecode(String value) {
-    if (value.isEmpty) return value;
-    try {
-      return jsonDecode(value);
-    } catch (_) {
-      return value;
-    }
-  }
-
-  Future<int> _countDuplicateDocuments(List<_ImportDocument> documents) async {
-    var count = 0;
-    for (final doc in documents) {
-      if ((await DocumentStore.instance.doc(doc.path).get()).exists) {
-        count++;
-      }
-    }
-    return count;
-  }
-
-  Future<bool> _confirmImport(int documents, int duplicates) async {
-    final result = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(dialogContext.tr('Importer mes donnees')),
-        content: Text(
-          dialogContext
-              .tr(
-                'Le fichier contient {documents} documents. {duplicates} existent deja dans votre espace. Vous pourrez choisir quoi faire pour les doublons.',
-              )
-              .replaceAll('{documents}', documents.toString())
-              .replaceAll('{duplicates}', duplicates.toString()),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: Text(dialogContext.tr('Annuler')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: Text(dialogContext.tr('Continuer')),
-          ),
-        ],
-      ),
-    );
-    return result == true;
-  }
-
-  Future<_ImportResult> _restoreDocuments(
-    List<_ImportDocument> documents,
-  ) async {
-    var duplicateMode = _DuplicateDecision.ask;
-    var created = 0;
-    var replaced = 0;
-    var skipped = 0;
-
-    for (final importDoc in documents) {
-      final ref = DocumentStore.instance.doc(importDoc.path);
-      final exists = (await ref.get()).exists;
-      var decision = _DuplicateDecision.replaceOne;
-
-      if (exists) {
-        decision = duplicateMode;
-        if (decision == _DuplicateDecision.ask) {
-          if (!mounted) break;
-          decision = await _askDuplicateDecision(
-            documentPath: importDoc.path,
-            documentLabel: _importDocumentLabel(importDoc),
-          );
-          if (decision == _DuplicateDecision.cancel) break;
-          if (decision == _DuplicateDecision.replaceAll ||
-              decision == _DuplicateDecision.skipAll) {
-            duplicateMode = decision;
-          }
-        }
-      }
-
-      if (exists &&
-          (decision == _DuplicateDecision.skipOne ||
-              decision == _DuplicateDecision.skipAll)) {
-        skipped++;
-        continue;
-      }
-
-      final isRoot = importDoc.path == _userRef?.path;
-      await ref.set(
-        importDoc.data,
-        isRoot ? SetOptions(merge: true) : SetOptions(merge: !exists),
-      );
-      exists ? replaced++ : created++;
-    }
-
-    return _ImportResult(
-      created: created,
-      replaced: replaced,
-      skipped: skipped,
-    );
-  }
-
-  Future<_DuplicateDecision> _askDuplicateDecision({
-    required String documentPath,
-    required String documentLabel,
-  }) async {
-    final decision = await showDialog<_DuplicateDecision>(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(dialogContext.tr('Doublon detecte')),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                dialogContext
-                    .tr('Cet element existe deja: {name}')
-                    .replaceAll('{name}', documentLabel),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                documentPath,
-                style: Theme.of(dialogContext).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(
-                    dialogContext,
-                  ).colorScheme.onSurface.withOpacity(0.55),
-                ),
-              ),
-              const SizedBox(height: 16),
-              OutlinedButton(
-                onPressed: () =>
-                    Navigator.pop(dialogContext, _DuplicateDecision.skipOne),
-                child: Text(dialogContext.tr('Ne pas copier')),
-              ),
-              const SizedBox(height: 8),
-              OutlinedButton(
-                onPressed: () =>
-                    Navigator.pop(dialogContext, _DuplicateDecision.skipAll),
-                child: Text(
-                  dialogContext.tr('Ne pas copier tous les doublons'),
-                ),
-              ),
-              const SizedBox(height: 8),
-              FilledButton(
-                onPressed: () =>
-                    Navigator.pop(dialogContext, _DuplicateDecision.replaceOne),
-                child: Text(dialogContext.tr('Remplacer')),
-              ),
-              const SizedBox(height: 8),
-              FilledButton(
-                onPressed: () =>
-                    Navigator.pop(dialogContext, _DuplicateDecision.replaceAll),
-                child: Text(dialogContext.tr('Tous remplacer les doublons')),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () =>
-                Navigator.pop(dialogContext, _DuplicateDecision.cancel),
-            child: Text(dialogContext.tr('Annuler')),
-          ),
-        ],
-      ),
-    );
-    return decision ?? _DuplicateDecision.cancel;
-  }
-
-  String _importDocumentLabel(_ImportDocument doc) {
-    final parts = doc.path.split('/');
-    final collection = parts.length >= 3 ? parts[2] : 'document';
-    final name =
-        (doc.data['name'] ??
-                doc.data['description'] ??
-                doc.data['type'] ??
-                parts.last)
-            .toString();
-
-    switch (collection) {
-      case 'accounts':
-        return "compte '$name'";
-      case 'categories':
-        return "categorie '$name'";
-      case 'investments':
-        return "investissement '$name'";
-      case 'transactions':
-        return "transaction '$name'";
-      case 'budgetAlerts':
-        return "alerte budgetaire '$name'";
-      default:
-        return "document '$name'";
-    }
   }
 
   List<String> _exportHeader() {
@@ -922,8 +515,8 @@ class _SecurityPrivacyPageState extends State<SecurityPrivacyPage> {
   }
 
   String _csvValue(dynamic value, String userRootPath) {
-    if (value is Timestamp) return value.toDate().toIso8601String();
-    if (value is DateTime) return value.toIso8601String();
+    if (value is Timestamp) return value.toDate().toUtc().toIso8601String();
+    if (value is DateTime) return value.toUtc().toIso8601String();
     if (value is GeoPoint) return '${value.latitude},${value.longitude}';
     if (value is DocumentReference) {
       return _relativeExportPath(value.path, userRootPath);
@@ -935,13 +528,25 @@ class _SecurityPrivacyPageState extends State<SecurityPrivacyPage> {
   }
 
   dynamic _jsonReady(dynamic value, String userRootPath) {
-    if (value is Timestamp) return value.toDate().toIso8601String();
-    if (value is DateTime) return value.toIso8601String();
+    if (value is Timestamp)
+      return {
+        '_type': 'timestamp',
+        'value': value.toDate().toUtc().toIso8601String(),
+      };
+    if (value is DateTime)
+      return {'_type': 'timestamp', 'value': value.toUtc().toIso8601String()};
     if (value is GeoPoint) {
-      return {'latitude': value.latitude, 'longitude': value.longitude};
+      return {
+        '_type': 'geoPoint',
+        'latitude': value.latitude,
+        'longitude': value.longitude,
+      };
     }
     if (value is DocumentReference) {
-      return _relativeExportPath(value.path, userRootPath);
+      return {
+        '_type': 'reference',
+        'path': _relativeExportPath(value.path, userRootPath),
+      };
     }
     if (value is List) {
       return value.map((item) => _jsonReady(item, userRootPath)).toList();
@@ -1363,7 +968,7 @@ class _SecurityPrivacyPageState extends State<SecurityPrivacyPage> {
                   icon: Icons.file_download_outlined,
                   title: context.tr('Exporter mes donnees'),
                   subtitle: context.tr(
-                    'Telecharger les donnees de votre espace en CSV',
+                    'CSV des données personnelles, hors comptes partagés',
                   ),
                   loading: _isExporting,
                   onTap: _isExporting ? null : _exportUserData,
@@ -1500,6 +1105,7 @@ class _ImportProgressPageState extends State<_ImportProgressPage> {
   Object? _error;
   bool _started = false;
   bool _isPicking = false;
+  int _excludedSharedTransfers = 0;
 
   static const _collections = [
     'accounts',
@@ -1600,7 +1206,7 @@ class _ImportProgressPageState extends State<_ImportProgressPage> {
       if (bytes.isEmpty) {
         throw Exception(context.tr('Fichier CSV illisible.'));
       }
-      final csv = utf8.decode(bytes, allowMalformed: true);
+      final csv = utf8.decode(bytes);
       await _runImportFromCsv(csv);
     } catch (e) {
       if (!mounted) return;
@@ -1617,6 +1223,47 @@ class _ImportProgressPageState extends State<_ImportProgressPage> {
       _step(0.18, context.tr('Analyse de la structure des données...'));
       await _pause();
       final documents = _buildImportDocuments(rows);
+      _excludedSharedTransfers = documents
+          .where((doc) => isLinkedSharedTransferBackup(doc.path, doc.data))
+          .length;
+      if (_excludedSharedTransfers > 0) {
+        final proceed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            scrollable: true,
+            title: Text(ctx.tr('Transferts partagés non restaurables')),
+            content: Text(
+              ctx.trParams(
+                '{count} transferts liés à des comptes partagés ne peuvent pas être réimportés. Aucun accès partagé ni mouvement partagé ne sera recréé. Continuer en les ignorant ?',
+                {'count': _excludedSharedTransfers.toString()},
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(ctx.tr('Annuler')),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(ctx.tr('Continuer sans ces transferts')),
+              ),
+            ],
+          ),
+        );
+        if (!mounted) return;
+        if (proceed != true) {
+          _started = false;
+          _step(
+            1,
+            context.tr('Import annule.'),
+            log: context.tr('Import annule.'),
+          );
+          return;
+        }
+        documents.removeWhere(
+          (doc) => isLinkedSharedTransferBackup(doc.path, doc.data),
+        );
+      }
       if (documents.isEmpty) {
         throw Exception(context.tr('Aucune donnee compatible a importer.'));
       }
@@ -1626,6 +1273,7 @@ class _ImportProgressPageState extends State<_ImportProgressPage> {
       if (!mounted) return;
       final confirmed = await _confirmImport(documents.length, duplicates);
       if (!confirmed) {
+        _started = false;
         _step(
           1,
           context.tr('Import annule.'),
@@ -1682,51 +1330,7 @@ class _ImportProgressPageState extends State<_ImportProgressPage> {
     return fallbackBytes;
   }
 
-  List<List<String>> _parseCsv(String source) {
-    final cleanSource = source.startsWith('\ufeff')
-        ? source.substring(1)
-        : source;
-    final rows = <List<String>>[];
-    var row = <String>[];
-    final cell = StringBuffer();
-    var inQuotes = false;
-
-    for (var i = 0; i < cleanSource.length; i++) {
-      final char = cleanSource[i];
-      final next = i + 1 < cleanSource.length ? cleanSource[i + 1] : '';
-
-      if (char == '"') {
-        if (inQuotes && next == '"') {
-          cell.write('"');
-          i++;
-        } else {
-          inQuotes = !inQuotes;
-        }
-        continue;
-      }
-
-      if (!inQuotes && char == ',') {
-        row.add(cell.toString());
-        cell.clear();
-        continue;
-      }
-
-      if (!inQuotes && (char == '\n' || char == '\r')) {
-        if (char == '\r' && next == '\n') i++;
-        row.add(cell.toString());
-        cell.clear();
-        if (row.any((value) => value.trim().isNotEmpty)) rows.add(row);
-        row = <String>[];
-        continue;
-      }
-
-      cell.write(char);
-    }
-
-    row.add(cell.toString());
-    if (row.any((value) => value.trim().isNotEmpty)) rows.add(row);
-    return rows;
-  }
+  List<List<String>> _parseCsv(String source) => parseBackupCsv(source);
 
   List<_ImportDocument> _buildImportDocuments(List<List<String>> rows) {
     if (rows.length < 2) return [];
@@ -1737,6 +1341,8 @@ class _ImportProgressPageState extends State<_ImportProgressPage> {
     final index = <String, int>{
       for (var i = 0; i < header.length; i++) header[i]: i,
     };
+    if (header.length != index.length)
+      throw const FormatException('En-tête CSV invalide.');
 
     for (final requiredColumn in [
       'rowType',
@@ -1746,7 +1352,11 @@ class _ImportProgressPageState extends State<_ImportProgressPage> {
       'value',
     ]) {
       if (!index.containsKey(requiredColumn)) {
-        throw Exception('Colonne manquante: $requiredColumn');
+        throw FormatException(
+          context.tr(
+            'Ce fichier n’est pas une sauvegarde CSV MySold. Utilisez l’export des données personnelles.',
+          ),
+        );
       }
     }
 
@@ -1790,11 +1400,8 @@ class _ImportProgressPageState extends State<_ImportProgressPage> {
     return result;
   }
 
-  String _cell(List<String> row, Map<String, int> index, String column) {
-    final cellIndex = index[column];
-    if (cellIndex == null || cellIndex >= row.length) return '';
-    return row[cellIndex].trim();
-  }
+  String _cell(List<String> row, Map<String, int> index, String column) =>
+      backupCsvCell(row, index, column);
 
   String _remapImportPath(String path, String targetRoot) {
     final cleanPath = path.trim().replaceAll('\\', '/');
@@ -1813,7 +1420,10 @@ class _ImportProgressPageState extends State<_ImportProgressPage> {
   }
 
   bool _isSafeImportPath(String path, String targetRoot) {
+    if (path.length > 512) return false;
     final parts = path.split('/');
+    if (parts.any((part) => part.isEmpty || part == '.' || part == '..'))
+      return false;
     if (parts.length.isOdd) return false;
     if (path == targetRoot) return true;
     if (!path.startsWith('$targetRoot/')) return false;
@@ -1830,12 +1440,12 @@ class _ImportProgressPageState extends State<_ImportProgressPage> {
       case 'null':
         return null;
       case 'boolean':
-        return value.toLowerCase() == 'true';
+        return parseBackupScalar(valueType, value);
       case 'integer':
-        return int.tryParse(value) ?? 0;
+        return parseBackupScalar(valueType, value);
       case 'double':
       case 'number':
-        return double.tryParse(value.replaceAll(',', '.')) ?? 0.0;
+        return parseBackupScalar(valueType, value);
       case 'timestamp':
         return Timestamp.fromDate(DateTime.parse(value));
       case 'geoPoint':
@@ -1859,7 +1469,12 @@ class _ImportProgressPageState extends State<_ImportProgressPage> {
         return DocumentStore.instance.doc(referencePath);
       case 'array':
       case 'map':
-        return _tryJsonDecode(value);
+        final parsed = _tryJsonDecode(value);
+        if ((valueType == 'array' && parsed is! List) ||
+            (valueType == 'map' && parsed is! Map)) {
+          throw const FormatException('Objet JSON invalide dans le CSV.');
+        }
+        return _restoreNested(parsed, targetRoot);
       default:
         return value;
     }
@@ -1872,6 +1487,36 @@ class _ImportProgressPageState extends State<_ImportProgressPage> {
     } catch (_) {
       return value;
     }
+  }
+
+  dynamic _restoreNested(dynamic value, String targetRoot, [int depth = 0]) {
+    if (depth > 20) throw const FormatException('Document trop imbriqué.');
+    if (value is List)
+      return value
+          .map((item) => _restoreNested(item, targetRoot, depth + 1))
+          .toList();
+    if (value is! Map) return value;
+    if (value['_type'] == 'timestamp')
+      return Timestamp.fromDate(DateTime.parse(value['value'] as String));
+    if (value['_type'] == 'reference') {
+      final path = _remapImportPath(value['path'] as String, targetRoot);
+      if (!_isSafeImportPath(path, targetRoot))
+        throw const FormatException('Référence CSV non autorisée.');
+      return DocumentStore.instance.doc(path);
+    }
+    if (value['_type'] == 'geoPoint')
+      return GeoPoint(
+        (value['latitude'] as num).toDouble(),
+        (value['longitude'] as num).toDouble(),
+      );
+    return {
+      for (final entry in value.entries)
+        entry.key.toString(): _restoreNested(
+          entry.value,
+          targetRoot,
+          depth + 1,
+        ),
+    };
   }
 
   Future<int> _countDuplicateDocuments(List<_ImportDocument> documents) async {
@@ -1929,13 +1574,14 @@ class _ImportProgressPageState extends State<_ImportProgressPage> {
     var duplicateMode = _DuplicateDecision.ask;
     var created = 0;
     var replaced = 0;
-    var skipped = 0;
+    var skipped = _excludedSharedTransfers;
     final targetRoot = 'users/${widget.uid}';
 
     for (var i = 0; i < documents.length; i++) {
       final importDoc = documents[i];
       final ref = DocumentStore.instance.doc(importDoc.path);
-      final exists = (await ref.get()).exists;
+      final existing = await ref.get();
+      final exists = existing.exists;
       var decision = _DuplicateDecision.replaceOne;
       final label = _documentLabel(importDoc);
       final action = exists ? 'Mise a jour' : 'Creation';
@@ -1971,8 +1617,15 @@ class _ImportProgressPageState extends State<_ImportProgressPage> {
       }
 
       final isRoot = importDoc.path == targetRoot;
+      final restoredData = Map<String, dynamic>.from(importDoc.data);
+      if (isRoot && restoredData['investmentCategories'] is List) {
+        restoredData['investmentCategories'] = mergeBackupInvestmentCategories(
+          existing.data()?['investmentCategories'] as List? ?? const [],
+          restoredData['investmentCategories'] as List,
+        );
+      }
       await ref.set(
-        importDoc.data,
+        restoredData,
         isRoot
             ? SetOptions(merge: true, restore: true)
             : SetOptions(merge: !exists, restore: true),

@@ -1,3 +1,4 @@
+import 'package:mysold/models/month_end_forecast.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:mysold/l10n/app_localizations.dart';
@@ -170,67 +171,86 @@ class _MetricPair extends StatelessWidget {
 
 class MonthlyProjection extends StatelessWidget {
   final MonthlyAnalytics data;
+  final MonthEndForecast forecast;
+  final bool forecastLoading;
   final String currency;
   final bool hidden;
   const MonthlyProjection({
     super.key,
     required this.data,
+    required this.forecast,
+    this.forecastLoading = false,
     required this.currency,
     required this.hidden,
   });
   @override
-  Widget build(BuildContext context) => MonthlyStatsPanel(
-    title: 'Projection fin de mois',
-    icon: Icons.auto_graph,
-    subtitle:
-        '${DateFormat.yMMMM(Localizations.localeOf(context).toString()).format(data.month)} · ${context.tr(data.isFuture
-            ? 'Cette période n’a pas encore commencé.'
-            : data.isCurrent
-            ? 'Dépenses estimées au rythme actuel, revenus reçus et investissements inchangés.'
-            : 'Mois terminé : résultat réel.')}',
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _MetricPair(
-          children: [
-            AppMetricCard(
-              label: context.tr('Reste du mois'),
-              value: data.isFuture
-                  ? '—'
-                  : _money(context, data.current.available, currency, hidden),
-              icon: Icons.payments_outlined,
-              color: Theme.of(context).colorScheme.primary,
-            ),
-            AppMetricCard(
-              label: context.tr(
-                data.isCurrent ? 'Fin de mois estimée' : 'Résultat du mois',
+  Widget build(BuildContext context) {
+    final estimate = forecastLoading ? null : forecast.available;
+    final explanation = data.isFuture
+        ? context.tr('Cette période n’a pas encore commencé.')
+        : !data.isCurrent
+        ? context.tr('Mois terminé : résultat réel.')
+        : forecastLoading
+        ? context.tr('Analyse des mois précédents…')
+        : forecast.historyCount > 0
+        ? context.trParams(
+            'Estimation basée sur {count} mois précédents, à la même date du mois.',
+            {'count': '${forecast.historyCount}'},
+          )
+        : context.tr(
+            'Dépenses estimées au rythme actuel, revenus reçus et investissements inchangés.',
+          );
+    return MonthlyStatsPanel(
+      title: 'Projection fin de mois',
+      icon: Icons.auto_graph,
+      subtitle:
+          '${DateFormat.yMMMM(Localizations.localeOf(context).toString()).format(data.month)} · $explanation',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _MetricPair(
+            children: [
+              AppMetricCard(
+                label: context.tr('Reste du mois'),
+                value: data.isFuture
+                    ? '—'
+                    : _money(context, data.current.available, currency, hidden),
+                icon: Icons.payments_outlined,
+                color: Theme.of(context).colorScheme.primary,
               ),
-              value: data.projectedAvailable == null
-                  ? '—'
-                  : _money(context, data.projectedAvailable!, currency, hidden),
-              icon: Icons.flag_outlined,
-              color: hidden || (data.projectedAvailable ?? 0) >= 0
-                  ? Theme.of(context).colorScheme.primary
-                  : Theme.of(context).colorScheme.error,
+              AppMetricCard(
+                label: context.tr(
+                  data.isCurrent ? 'Fin de mois estimée' : 'Résultat du mois',
+                ),
+                value: estimate == null
+                    ? '—'
+                    : _money(context, estimate, currency, hidden),
+                icon: Icons.flag_outlined,
+                color: hidden || (estimate ?? 0) >= 0
+                    ? Theme.of(context).colorScheme.primary
+                    : Theme.of(context).colorScheme.error,
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          LinearProgressIndicator(
+            value: data.elapsedDays / data.daysInMonth,
+            minHeight: 5,
+            borderRadius: BorderRadius.circular(4),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '${data.elapsedDays} / ${data.daysInMonth} ${context.tr('jours écoulés')}',
+            style: TextStyle(color: _muted(context), fontSize: 12),
+          ),
+          if (!forecastLoading && estimate == null && !data.isFuture) ...[
+            const SizedBox(height: 8),
+            Text(
+              context.tr('Pas assez de données pour estimer la fin du mois.'),
             ),
           ],
-        ),
-        const SizedBox(height: 14),
-        LinearProgressIndicator(
-          value: data.elapsedDays / data.daysInMonth,
-          minHeight: 5,
-          borderRadius: BorderRadius.circular(4),
-        ),
-        const SizedBox(height: 8),
-        Text(
-          '${data.elapsedDays} / ${data.daysInMonth} ${context.tr('jours écoulés')}',
-          style: TextStyle(color: _muted(context), fontSize: 12),
-        ),
-        if (data.financialOperationCount == 0) ...[
-          const SizedBox(height: 8),
-          Text(context.tr('Pas assez de données pour estimer la fin du mois.')),
         ],
-      ],
-    ),
-  );
+      ),
+    );
+  }
 }

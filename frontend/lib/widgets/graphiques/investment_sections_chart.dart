@@ -4,6 +4,7 @@ import 'package:mysold/l10n/app_localizations.dart';
 import 'package:mysold/models/month_operation_charts.dart';
 import 'package:mysold/models/investment_type.dart';
 import 'app_charts.dart';
+import 'chart_tooltip.dart';
 import 'month_money_axis.dart';
 
 Color investmentSectionColor(
@@ -33,6 +34,7 @@ class _InvestmentSectionsChartState extends State<InvestmentSectionsChart> {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final tooltip = ChartTooltipStyle(colors);
     if (_selected != null) {
       final index = _selected!, section = widget.sections[index];
       return Column(
@@ -191,8 +193,28 @@ class _InvestmentSectionsChartState extends State<InvestmentSectionsChart> {
                                 label:
                                     '${widget.sections[i].firstDay}–${widget.sections[i].lastDay}, ${widget.money(widget.sections[i].total)}',
                                 child: Tooltip(
-                                  message:
-                                      '${widget.sections[i].firstDay}–${widget.sections[i].lastDay} · ${widget.money(widget.sections[i].total)}',
+                                  excludeFromSemantics: true,
+                                  decoration: tooltip.decoration,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 8,
+                                  ),
+                                  verticalOffset: ChartTooltipStyle.gap * 2,
+                                  preferBelow: false,
+                                  textAlign: TextAlign.center,
+                                  richMessage: TextSpan(
+                                    text:
+                                        '${widget.sections[i].firstDay}–${widget.sections[i].lastDay}\n',
+                                    style: tooltip.label,
+                                    children: [
+                                      TextSpan(
+                                        text: widget.money(
+                                          widget.sections[i].total,
+                                        ),
+                                        style: tooltip.amount,
+                                      ),
+                                    ],
+                                  ),
                                   child: GestureDetector(
                                     behavior: HitTestBehavior.opaque,
                                     onTap: () => setState(() => _selected = i),

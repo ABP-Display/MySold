@@ -58,7 +58,7 @@ class AppPageTabMenu extends StatelessWidget {
       if (painter.height > textHeight) textHeight = painter.height;
       painter.dispose();
     }
-    return 64 + textHeight;
+    return (AppDesign.compact(context) ? 48 : 64) + textHeight;
   }
 
   static double clearance(
@@ -78,6 +78,7 @@ class AppPageTabMenu extends StatelessWidget {
     if (MediaQuery.viewInsetsOf(context).bottom > 0)
       return const SizedBox.shrink();
     final height = heightOf(context, labels, scrollable: scrollable);
+    final compact = AppDesign.compact(context);
     Widget button(int index) => AppSelectionButton(
       key: ValueKey('$keyPrefix-tab-$index'),
       selected: selectedIndex == index,
@@ -85,15 +86,19 @@ class AppPageTabMenu extends StatelessWidget {
       isTab: true,
       selectionInset: const EdgeInsets.all(3),
       borderRadius: BorderRadius.circular(15),
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 8),
+      padding: EdgeInsets.symmetric(horizontal: 7, vertical: compact ? 4 : 8),
       onPressed: () => onSelected(index),
       child: Tooltip(
         message: labels[index],
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icons[index], size: 22, color: iconColors?[index]),
-            const SizedBox(height: 6),
+            Icon(
+              icons[index],
+              size: compact ? 18 : 22,
+              color: iconColors?[index],
+            ),
+            SizedBox(height: compact ? 4 : 6),
             Text(
               labels[index],
               textAlign: TextAlign.center,

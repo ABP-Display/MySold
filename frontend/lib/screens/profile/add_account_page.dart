@@ -122,6 +122,7 @@ class _AddAccountPageState extends State<AddAccountPage> {
         if (mounted) Navigator.pop(context, account);
         return;
       }
+      final saved = ref.doc(widget.accountId);
       if (_isEditing) {
         if (_managedByInvestments) {
           data['balance'] = await _investmentBalanceForAccount(
@@ -130,13 +131,13 @@ class _AddAccountPageState extends State<AddAccountPage> {
         } else {
           data['balance'] = _parseMoney(_balanceCtrl.text);
         }
-        await ref.doc(widget.accountId).update(data);
+        await saved.update(data);
       } else {
         data['balance'] = _managedByInvestments
             ? 0.0
             : _parseMoney(_balanceCtrl.text);
         data['createdAt'] = FieldValue.serverTimestamp();
-        await ref.add(data);
+        await saved.set(data);
       }
 
       if (!mounted) return;
@@ -146,7 +147,7 @@ class _AddAccountPageState extends State<AddAccountPage> {
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text(context.tr('Compte enregistre'))));
-      Navigator.pop(context, true);
+      Navigator.pop(context, saved.id);
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(

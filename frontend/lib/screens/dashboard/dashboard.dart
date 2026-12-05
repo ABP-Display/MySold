@@ -1,8 +1,11 @@
+import 'dart:math' as math;
+
 import 'package:mysold/widgets/active_page_builder.dart';
 import 'package:mysold/widgets/page_pending_content.dart';
 import 'package:mysold/services/budget_service.dart';
 import 'package:mysold/widgets/lazy_section_list.dart';
 import 'package:mysold/widgets/graphiques/app_charts.dart';
+import 'package:mysold/widgets/graphiques/chart_tooltip.dart';
 import 'package:mysold/widgets/graphiques/annual_flow_chart.dart';
 import 'package:mysold/widgets/app_design.dart';
 
@@ -16,6 +19,7 @@ import 'package:provider/provider.dart';
 
 import 'package:mysold/l10n/app_localizations.dart';
 import 'package:mysold/models/transaction_model.dart';
+import 'package:mysold/models/wealth_axis.dart';
 import 'package:mysold/providers/user_data_provider.dart';
 import 'package:mysold/screens/settings/currency_provider.dart';
 import 'package:mysold/screens/settings/privacy_provider.dart';
@@ -129,10 +133,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   String _money(double value, String currency, PrivacyProvider privacy) {
     return privacy.money(value, currency);
-  }
-
-  String _compactMoney(double value, String currency, PrivacyProvider privacy) {
-    return privacy.compactMoney(value, currency);
   }
 
   @override
@@ -259,6 +259,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     PrivacyProvider privacy,
   ) {
     return AppMetricGrid(
+      equalHeight: true,
       children: [
         AppMetricCard(
           icon: Icons.arrow_downward,
@@ -293,21 +294,51 @@ class _DashboardScreenState extends State<DashboardScreen> {
     String currency,
     PrivacyProvider privacy,
   ) {
+    final axis = WealthAxis.fromValues([
+      for (final point in data.actualWealthPoints) point.value,
+      for (final point in data.projectedWealthPoints) point.value,
+    ]);
     final actualSpots = data.actualWealthPoints
-        .map((point) => FlSpot(point.x, point.value))
+        .map((point) => FlSpot(point.x, axis.position(point.value)))
         .toList();
     final projectedSpots = data.projectedWealthPoints
-        .map((point) => FlSpot(point.x, point.value))
+        .map((point) => FlSpot(point.x, axis.position(point.value)))
         .toList();
-    final allPoints = [
-      ...data.actualWealthPoints,
-      ...data.projectedWealthPoints,
-    ];
-    final axis = _WealthAxis.fromPoints(allPoints);
     final yearStart = DateTime(data.year, 1, 1);
     final yearEnd = DateTime(data.year, 12, 31);
     final maxX = yearEnd.difference(yearStart).inDays.toDouble();
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final colors = Theme.of(context).colorScheme;
+    final locale = Localizations.localeOf(context).toString();
+    final dateFormat = DateFormat.yMMMd(locale);
+    final tooltip = ChartTooltipStyle(colors);
+    final amountFormat = NumberFormat.currency(
+      locale: locale,
+      symbol: currency,
+      decimalDigits: 2,
+    );
+    final axisFormat = NumberFormat.currency(
+      locale: locale,
+      symbol: currency,
+      decimalDigits: axis.decimals,
+    );
+    final axisStyle = Theme.of(
+      context,
+    ).textTheme.labelSmall!.copyWith(fontSize: 10);
+    final painter = TextPainter(
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+    );
+    var axisWidth = 0.0;
+    for (final tick in [axis.min, axis.max]) {
+      painter.text = TextSpan(
+        text: axisFormat.format(axis.amountAt(tick)),
+        style: axisStyle,
+      );
+      painter.layout();
+      axisWidth = math.max(axisWidth, painter.width);
+    }
+    painter.dispose();
     final actualColor = isDark
         ? Colors.white
         : Theme.of(context).colorScheme.onSurface.withOpacity(0.88);
@@ -347,21 +378,70 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 LineChartData(
                   minX: 0,
                   maxX: maxX,
-                  minY: axis.minY,
-                  maxY: axis.maxY,
+                  minY: axis.min,
+                  maxY: axis.max,
                   gridData: FlGridData(show: false),
                   borderData: FlBorderData(show: false),
                   lineTouchData: LineTouchData(
+                    touchSpotThreshold: 24,
+                    mouseCursorResolver: (_, response) =>
+                        response?.lineBarSpots?.isNotEmpty == true
+                        ? SystemMouseCursors.precise
+                        : SystemMouseCursors.basic,
+                    getTouchedSpotIndicator: (bar, indexes) => [
+                      for (final _ in indexes)
+                        TouchedSpotIndicatorData(
+                          FlLine(
+                            color: colors.outline,
+                            strokeWidth: 1,
+                            dashArray: [3, 3],
+                          ),
+                          FlDotData(
+                            getDotPainter: (spot, percent, data, index) =>
+                                FlDotCirclePainter(
+                                  radius: 4,
+                                  color: bar.color ?? colors.primary,
+                                  strokeColor: colors.surface,
+                                  strokeWidth: 2,
+                                ),
+                          ),
+                        ),
+                    ],
                     touchTooltipData: LineTouchTooltipData(
-                      tooltipBgColor: Colors.grey.shade800,
+                      tooltipBgColor: tooltip.background,
+                      tooltipBorder: tooltip.border,
+                      tooltipRoundedRadius: ChartTooltipStyle.radius,
+                      tooltipMargin: ChartTooltipStyle.gap,
+                      fitInsideHorizontally: true,
+                      fitInsideVertically: true,
+                      maxContentWidth: 190,
                       getTooltipItems: (items) {
-                        return items.map((item) {
-                          final date = yearStart.add(
-                            Duration(days: item.x.round()),
+                        // The boundary point belongs to both lines. Only show it once.
+                        final boundary = projectedSpots.firstOrNull?.x;
+                        final hasActual = items.any(
+                          (item) => item.barIndex == 0,
+                        );
+                        return items.map<LineTooltipItem?>((item) {
+                          final projected = item.barIndex != 0;
+                          if (projected && item.x == boundary && hasActual)
+                            return null;
+                          final point = (projected
+                              ? data.projectedWealthPoints
+                              : data.actualWealthPoints)[item.spotIndex];
+                          final label = context.tr(
+                            projected && item.x != boundary
+                                ? 'Projection'
+                                : 'Réel',
                           );
                           return LineTooltipItem(
-                            '${DateFormat('dd/MM').format(date)}\n${_money(item.y, currency, privacy)}',
-                            const TextStyle(color: Colors.white),
+                            '${dateFormat.format(point.date)} · $label\n',
+                            tooltip.label,
+                            children: [
+                              TextSpan(
+                                text: amountFormat.format(point.value),
+                                style: tooltip.amount,
+                              ),
+                            ],
                           );
                         }).toList();
                       },
@@ -377,11 +457,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     leftTitles: AxisTitles(
                       sideTitles: SideTitles(
                         showTitles: true,
-                        reservedSize: 48,
+                        interval: 1,
+                        reservedSize: axisWidth + 10,
                         getTitlesWidget: (value, meta) {
-                          return Text(
-                            _compactMoney(value, currency, privacy),
-                            style: const TextStyle(fontSize: 10),
+                          return SideTitleWidget(
+                            axisSide: meta.axisSide,
+                            space: 6,
+                            child: Text(
+                              axisFormat.format(axis.amountAt(value)),
+                              style: axisStyle,
+                            ),
                           );
                         },
                       ),
@@ -1071,44 +1156,6 @@ class _WealthPoint {
     required this.value,
     required this.date,
   });
-}
-
-class _WealthAxis {
-  final double minY;
-  final double maxY;
-
-  const _WealthAxis({required this.minY, required this.maxY});
-
-  factory _WealthAxis.fromPoints(List<_WealthPoint> points) {
-    if (points.isEmpty) {
-      return const _WealthAxis(minY: -1, maxY: 1);
-    }
-
-    final firstValue = points.first.value;
-    var minValue = firstValue;
-    var maxValue = firstValue;
-    for (final point in points) {
-      if (point.value < minValue) minValue = point.value;
-      if (point.value > maxValue) maxValue = point.value;
-    }
-
-    final lowerDistance = (firstValue - minValue).abs();
-    final upperDistance = (maxValue - firstValue).abs();
-    final variation = (maxValue - minValue).abs();
-    final padding = variation == 0 ? 1.0 : variation * 0.18;
-    final halfRange =
-        [
-          lowerDistance,
-          upperDistance,
-          padding,
-        ].reduce((a, b) => a > b ? a : b) +
-        padding;
-
-    return _WealthAxis(
-      minY: firstValue - halfRange,
-      maxY: firstValue + halfRange,
-    );
-  }
 }
 
 class _LegendDot extends StatelessWidget {

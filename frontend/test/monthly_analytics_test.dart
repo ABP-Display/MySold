@@ -1,3 +1,4 @@
+import 'package:mysold/models/month_end_forecast.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -181,6 +182,7 @@ void main() {
                           ),
                           MonthlyProjection(
                             data: data,
+                            forecast: MonthEndForecast.estimate(data, const []),
                             currency: '€',
                             hidden: false,
                           ),
@@ -455,7 +457,12 @@ void main() {
               child: Column(
                 children: [
                   MonthlyOverview(data: future, currency: '€', hidden: false),
-                  MonthlyProjection(data: future, currency: '€', hidden: false),
+                  MonthlyProjection(
+                    data: future,
+                    forecast: MonthEndForecast.estimate(future, const []),
+                    currency: '€',
+                    hidden: false,
+                  ),
                   MonthlyAnalysisChart(
                     data: MonthComparison(future, fixture()),
                     currency: '€',

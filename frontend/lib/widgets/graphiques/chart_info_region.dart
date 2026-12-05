@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'chart_pointer_region.dart';
+import 'chart_tooltip.dart';
 import 'package:flutter/material.dart';
 
 class ChartInfo {
@@ -137,52 +138,10 @@ class _ChartInfoRegionState extends State<ChartInfoRegion> {
             RepaintBoundary(child: widget.child),
             if (_info != null && widget.compact)
               Positioned.fill(
-                child: IgnorePointer(
-                  child: CustomSingleChildLayout(
-                    delegate: _ChartTooltipLayout(
-                      _tooltipAnchor ?? Offset.zero,
-                    ),
-                    child: Semantics(
-                      container: true,
-                      identifier: 'chart-info-tooltip',
-                      child: Material(
-                        key: const ValueKey('chart-info-tooltip'),
-                        color: Colors.grey.shade800,
-                        elevation: 3,
-                        borderRadius: BorderRadius.circular(4),
-                        child: SingleChildScrollView(
-                          padding: const EdgeInsets.all(8),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                _info!.title,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 12,
-                                  height: 1.3,
-                                ),
-                              ),
-                              Text(
-                                _info!.detail,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 12,
-                                  height: 1.3,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
+                child: ChartTooltipOverlay(
+                  anchor: _tooltipAnchor ?? Offset.zero,
+                  title: _info!.title,
+                  amount: _info!.detail,
                 ),
               ),
             if (_info != null && !widget.compact)
@@ -285,35 +244,4 @@ class _ChartInfoRegionState extends State<ChartInfoRegion> {
       );
     },
   );
-}
-
-class _ChartTooltipLayout extends SingleChildLayoutDelegate {
-  final Offset anchor;
-  _ChartTooltipLayout(this.anchor);
-
-  @override
-  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
-      BoxConstraints(
-        maxWidth: math.min(240, math.max(0, constraints.maxWidth - 16)),
-        maxHeight: math.max(0, constraints.maxHeight - 16),
-      );
-
-  @override
-  Offset getPositionForChild(Size size, Size childSize) {
-    final above = anchor.dy - childSize.height - 12;
-    return Offset(
-      (anchor.dx - childSize.width / 2).clamp(
-        8.0,
-        math.max(8, size.width - childSize.width - 8),
-      ),
-      (above >= 8 ? above : anchor.dy + 12).clamp(
-        8.0,
-        math.max(8, size.height - childSize.height - 8),
-      ),
-    );
-  }
-
-  @override
-  bool shouldRelayout(covariant _ChartTooltipLayout oldDelegate) =>
-      oldDelegate.anchor != anchor;
 }

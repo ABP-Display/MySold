@@ -197,13 +197,12 @@ class AppWorkspace extends StatelessWidget {
           MediaQuery.textScalerOf(context).scale(13) <= 20;
       final colors = Theme.of(context).colorScheme;
       final mobile = constraints.maxWidth < AppDesign.mobileBreakpoint;
+      final navigationHeight = math.max(
+        mobile ? 56.0 : 72.0,
+        (mobile ? 38 : 46) + MediaQuery.textScalerOf(context).scale(12) * 2.3,
+      );
       final overlayBottom = mobile
-          ? math.max(
-                  72.0,
-                  46 + MediaQuery.textScalerOf(context).scale(12) * 2.3,
-                ) +
-                30 +
-                MediaQuery.paddingOf(context).bottom
+          ? navigationHeight + 30 + MediaQuery.paddingOf(context).bottom
           : 0.0;
       return Scaffold(
         extendBody: mobile,
@@ -330,10 +329,7 @@ class AppWorkspace extends StatelessWidget {
                       padding: const EdgeInsets.all(6),
                       child: SizedBox(
                         key: const ValueKey('bottom-navigation-content'),
-                        height: math.max(
-                          72,
-                          46 + MediaQuery.textScalerOf(context).scale(12) * 2.3,
-                        ),
+                        height: navigationHeight,
                         child: Row(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
@@ -347,19 +343,22 @@ class AppWorkspace extends StatelessWidget {
                                   key: ValueKey('destination-$index'),
                                   selected: selectedIndex == index,
                                   outlined: false,
-                                  minHeight: 68,
+                                  minHeight: mobile ? 48 : 68,
                                   selectionInset: const EdgeInsets.all(3),
                                   borderRadius: BorderRadius.circular(15),
-                                  padding: const EdgeInsets.symmetric(
+                                  padding: EdgeInsets.symmetric(
                                     horizontal: 4,
-                                    vertical: 8,
+                                    vertical: mobile ? 4 : 8,
                                   ),
                                   onPressed: () => onSelected(index),
                                   child: Column(
                                     mainAxisSize: MainAxisSize.min,
                                     mainAxisAlignment: MainAxisAlignment.center,
                                     children: [
-                                      Icon(destinations[index].icon, size: 22),
+                                      Icon(
+                                        destinations[index].icon,
+                                        size: mobile ? 18 : 22,
+                                      ),
                                       const SizedBox(height: 4),
                                       Text(
                                         mobile

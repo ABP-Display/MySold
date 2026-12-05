@@ -1,4 +1,5 @@
 import 'package:mysold/widgets/app_select_field.dart';
+import 'transaction_choice_routes.dart';
 import 'package:mysold/widgets/app_design.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -76,7 +77,10 @@ class _AddInvestmentDialogState extends State<AddInvestmentDialog> {
     _loadDropdownData();
   }
 
-  Future<void> _loadDropdownData() async {
+  Future<void> _loadDropdownData({
+    String? createdAccount,
+    String? createdAsset,
+  }) async {
     final userId = LocalAuth.instance.currentUser?.uid;
     if (userId == null) return;
 
@@ -130,14 +134,27 @@ class _AddInvestmentDialogState extends State<AddInvestmentDialog> {
       _investments = investissements;
       _investmentHoldingAccounts = investmentHoldingAccounts;
       _investmentTypes = investmentTypes;
+      if (manualAccounts.containsKey(createdAccount))
+        _sourceAccountId = createdAccount;
+      if (investissements.containsKey(createdAsset))
+        _destinationInvestmentId = createdAsset;
       _sourceAccountId = _sourceAccounts.containsKey(_sourceAccountId)
           ? _sourceAccountId
-          : _sourceAccounts.keys.firstOrNull;
+          : null;
       _destinationInvestmentId =
           investissements.containsKey(_destinationInvestmentId)
           ? _destinationInvestmentId
-          : investissements.keys.firstOrNull;
+          : null;
     });
+  }
+
+  Future<void> _addChoice(TransactionChoice choice) async {
+    final created = await addTransactionChoice(context, choice);
+    if (!mounted || created == null) return;
+    await _loadDropdownData(
+      createdAccount: choice == TransactionChoice.account ? created : null,
+      createdAsset: choice == TransactionChoice.investment ? created : null,
+    );
   }
 
   Future<void> _pickDate() async {
@@ -323,6 +340,8 @@ class _AddInvestmentDialogState extends State<AddInvestmentDialog> {
                 AppSelectField<String>(
                   value: _sourceAccountId,
                   options: _buildSelectOptions(_sourceAccounts),
+                  addLabel: context.tr('Ajouter un compte'),
+                  onAdd: () => _addChoice(TransactionChoice.account),
                   onChanged: (v) {
                     setState(() {
                       _sourceAccountId = v;
@@ -336,6 +355,8 @@ class _AddInvestmentDialogState extends State<AddInvestmentDialog> {
                 const SizedBox(height: 12),
                 AppSelectField<String>(
                   value: _destinationInvestmentId,
+                  addLabel: context.tr('Ajouter un actif'),
+                  onAdd: () => _addChoice(TransactionChoice.investment),
                   options: investmentAssetOptions(
                     context,
                     investments: _investments,

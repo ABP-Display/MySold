@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -168,10 +169,20 @@ void main() {
     final canvas = find.byKey(const ValueKey('transfer-sankey-paint'));
     final size = tester.getSize(canvas);
     final layout = TransferSankeyLayout.build(size, sample(), 1);
-    await tester.tapAt(
-      tester.getTopLeft(canvas) + layout.bands.first.point(.5),
-    );
+    final position = tester.getTopLeft(canvas) + layout.bands.first.point(.5);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    await mouse.moveTo(position);
     await tester.pumpAndSettle();
+    final tooltip = find.byKey(const ValueKey('chart-info-tooltip'));
+    expect(tooltip, findsOneWidget);
+    expect(
+      find.descendant(of: tooltip, matching: find.text('350.00 €')),
+      findsOneWidget,
+    );
+    await tester.tapAt(position);
+    await tester.pumpAndSettle();
+    expect(tooltip, findsNothing);
     expect(find.text('2 opérations'), findsOneWidget);
     expect(find.text('350.00 €'), findsOneWidget);
     expect(find.text('200.00 €'), findsOneWidget);
@@ -179,6 +190,7 @@ void main() {
     await tester.tap(find.byTooltip('Retour au graphique'));
     await tester.pumpAndSettle();
     expect(canvas, findsOneWidget);
+    await mouse.removePointer();
     expect(tester.takeException(), isNull);
   });
 

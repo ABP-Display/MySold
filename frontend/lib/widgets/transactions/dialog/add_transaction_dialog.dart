@@ -14,6 +14,7 @@ import 'package:mysold/services/budget_service.dart';
 import 'package:mysold/services/shared_accounts_service.dart';
 import 'package:mysold/l10n/app_localizations.dart';
 import 'package:mysold/providers/user_data_provider.dart';
+import 'transaction_choice_routes.dart';
 
 /// --- DIALOG PRINCIPAL POUR CHOISIR LE TYPE ---
 Future<void> showAddOperationDialog(BuildContext context) async {
@@ -61,7 +62,8 @@ class _AddTransactionDialogState extends State<AddTransactionDialog> {
   Map<String, SharedOperationAccount> _sharedAccounts = {};
   SharedOperationAccount? get _shared => _sharedAccounts[_compteId];
   late final String _requestId = newDocumentId();
-  late final Future<List<SharedOperationAccount>> _availableShared =
+  late Future<List<SharedOperationAccount>> _availableShared = _loadShared();
+  Future<List<SharedOperationAccount>> _loadShared() =>
       SharedAccountsService.operationAccounts().then(
         (accounts) => accounts,
         onError: (Object _) => const <SharedOperationAccount>[],
@@ -86,13 +88,16 @@ class _AddTransactionDialogState extends State<AddTransactionDialog> {
           : t.sharedDescription ?? '';
       _selectedDate = t.date;
       _compteId = t.fromAccountId;
-      _categorieId = t.categoryId;
+      _categorieId = t.categoryId ?? (t.sharedAccount == null ? null : '');
       _type = t.type;
     }
     _loadDropdownData();
   }
 
-  Future<void> _loadDropdownData() async {
+  Future<void> _loadDropdownData({
+    String? createdAccount,
+    String? createdCategory,
+  }) async {
     final userId = LocalAuth.instance.currentUser?.uid;
     if (userId == null) return;
 
@@ -133,11 +138,29 @@ class _AddTransactionDialogState extends State<AddTransactionDialog> {
           account.selectionKey: account.name,
       };
       _categories = categories;
-      _compteId ??= _comptes.keys.firstOrNull;
-      if (!categories.containsKey(_categorieId)) {
-        _categorieId = _shared != null ? '' : categories.keys.firstOrNull;
+      if (_comptes.containsKey(createdAccount)) _compteId = createdAccount;
+      if (categories.containsKey(createdCategory))
+        _categorieId = createdCategory;
+      if (!_comptes.containsKey(_compteId)) _compteId = null;
+      if (!categories.containsKey(_categorieId) &&
+          !(_shared != null && _categorieId == '')) {
+        _categorieId = null;
       }
     });
+  }
+
+  Future<void> _addChoice(TransactionChoice choice) async {
+    final created = await addTransactionChoice(
+      context,
+      choice,
+      categoryType: _type,
+    );
+    if (!mounted || created == null) return;
+    if (choice == TransactionChoice.account) _availableShared = _loadShared();
+    await _loadDropdownData(
+      createdAccount: choice == TransactionChoice.account ? created : null,
+      createdCategory: choice == TransactionChoice.category ? created : null,
+    );
   }
 
   Future<void> _pickDate() async {
@@ -153,7 +176,9 @@ class _AddTransactionDialogState extends State<AddTransactionDialog> {
   void _save() async {
     if (_isSaving || !_formKey.currentState!.validate()) return;
     final shared = _shared;
-    if (_compteId == null || (shared == null && _categorieId == null)) {
+    if (!_comptes.containsKey(_compteId) ||
+        !(_categories.containsKey(_categorieId) ||
+            (shared != null && _categorieId == ''))) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -238,15 +263,6 @@ class _AddTransactionDialogState extends State<AddTransactionDialog> {
     final currency = _shared?.currencyCode ?? personalCurrency;
     final isEditing = widget.existingTransaction != null;
 
-    // Si aucune catégorie encore sélectionnée → on cherche "Others"
-    if (_categorieId == null && _categories.isNotEmpty) {
-      final defaultEntry = _categories.entries.firstWhere(
-        (e) => (e.value['name'] ?? '').toLowerCase() == "others",
-        orElse: () => _categories.entries.first,
-      );
-      _categorieId = defaultEntry.key;
-    }
-
     return Dialog(
       child: Padding(
         padding: const EdgeInsets.all(20),
@@ -286,6 +302,7 @@ class _AddTransactionDialogState extends State<AddTransactionDialog> {
                                   setState(() {
                                     _type = type;
                                     _categorieId = null;
+                                    _categories = {};
                                   });
                                   _loadDropdownData();
                                 },
@@ -362,9 +379,14 @@ class _AddTransactionDialogState extends State<AddTransactionDialog> {
                           onChanged: (v) => setState(() {
                             _compteId = v;
                             if (_shared == null && _categorieId == '') {
-                              _categorieId = _categories.keys.firstOrNull;
+                              _categorieId = null;
                             }
                           }),
+                          validator: (v) => _comptes.containsKey(v)
+                              ? null
+                              : context.tr('Selectionner un compte'),
+                          addLabel: context.tr('Ajouter un compte'),
+                          onAdd: () => _addChoice(TransactionChoice.account),
                           label: context.tr('Compte'),
                           icon: Icons.account_balance_wallet,
                         ),
@@ -387,6 +409,13 @@ class _AddTransactionDialogState extends State<AddTransactionDialog> {
                               ),
                           ],
                           onChanged: (v) => setState(() => _categorieId = v),
+                          validator: (v) =>
+                              _categories.containsKey(v) ||
+                                  (_shared != null && v == '')
+                              ? null
+                              : context.tr('Sélectionner une catégorie'),
+                          addLabel: context.tr('Ajouter une catégorie'),
+                          onAdd: () => _addChoice(TransactionChoice.category),
                           label: context.tr(
                             _shared == null
                                 ? 'Categorie'

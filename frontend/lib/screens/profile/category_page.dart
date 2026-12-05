@@ -5,8 +5,7 @@ import 'package:mysold/services/annual_analysis_service.dart';
 import 'package:mysold/screens/profile/entity_evolution_page.dart';
 import 'package:mysold/widgets/app_page_tab_menu.dart';
 import 'package:mysold/widgets/lazy_page_stack.dart';
-import 'package:mysold/widgets/category_filter_bar.dart';
-import 'package:mysold/widgets/category_amount_filter.dart';
+import 'package:mysold/widgets/management_search_bar.dart';
 import 'package:mysold/models/category_filter.dart';
 import 'package:mysold/data/document_store.dart';
 import 'package:flutter/material.dart';
@@ -39,7 +38,6 @@ class _CategoriePageState extends State<CategoriePage> {
   Object? _summaryGeneration;
   late Future<Map<String, dynamic>> _summary;
   final _search = [TextEditingController(), TextEditingController()];
-  final _minimum = <double?>[null, null], _maximum = <double?>[null, null];
   final _orders = [CategoryOrder.nameAscending, CategoryOrder.nameAscending];
   Map<String, dynamic>? _aggregatedSnapshot;
   final _totals = <String, double>{}, _counts = <String, int>{};
@@ -87,27 +85,10 @@ class _CategoriePageState extends State<CategoriePage> {
     if (oldWidget.userId != widget.userId) {
       for (var i = 0; i < 2; i++) {
         _search[i].clear();
-        _minimum[i] = null;
-        _maximum[i] = null;
         _orders[i] = CategoryOrder.nameAscending;
       }
       _createStreams();
     }
-  }
-
-  Future<void> _openAmountFilter(int index) async {
-    final result = await showAppSheet<CategoryAmountRange>(
-      context: context,
-      builder: (_) => CategoryAmountFilter(
-        minimum: _minimum[index],
-        maximum: _maximum[index],
-      ),
-    );
-    if (mounted && result != null)
-      setState(() {
-        _minimum[index] = result.minimum;
-        _maximum[index] = result.maximum;
-      });
   }
 
   Future<void> _openAddCategorie({DocumentSnapshot? doc}) async {
@@ -122,7 +103,7 @@ class _CategoriePageState extends State<CategoriePage> {
       ),
     );
 
-    if (result == true && mounted) {
+    if (result is String && mounted) {
       setState(() {});
     }
   }
@@ -227,8 +208,6 @@ class _CategoriePageState extends State<CategoriePage> {
     );
     final filter = CategoryFilter(
       query: _search[index].text,
-      minimum: _minimum[index],
-      maximum: _maximum[index],
       order: _orders[index],
     );
     final visible =
@@ -275,25 +254,19 @@ class _CategoriePageState extends State<CategoriePage> {
         if (position == 1)
           return Padding(
             padding: const EdgeInsets.only(bottom: 16),
-            child: CategoryFilterBar(
+            child: ManagementSearchBar(
+              searchLabel: 'Rechercher une catégorie',
               controller: _search[index],
               order: _orders[index],
-              amountFiltered:
-                  _minimum[index] != null || _maximum[index] != null,
               onSearch: (_) => setState(() {}),
               onOrder: (order) => setState(() => _orders[index] = order),
-              onAmount: () => _openAmountFilter(index),
-              onClearAmount: () => setState(() {
-                _minimum[index] = null;
-                _maximum[index] = null;
-              }),
             ),
           );
         if (visible.isEmpty)
           return Padding(
             padding: const EdgeInsets.all(24),
             child: Text(
-              context.tr('Aucune catégorie ne correspond aux filtres.'),
+              context.tr('Aucun résultat'),
               textAlign: TextAlign.center,
             ),
           );

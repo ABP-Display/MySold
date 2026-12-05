@@ -5,6 +5,13 @@ enum CategoryOrder {
   amountDescending,
 }
 
+const categoryOrderLabels = {
+  CategoryOrder.nameAscending: 'Nom : A → Z',
+  CategoryOrder.nameDescending: 'Nom : Z → A',
+  CategoryOrder.amountAscending: 'Montant croissant',
+  CategoryOrder.amountDescending: 'Montant décroissant',
+};
+
 String categorySearchKey(String value) {
   var text = value.trim().toLowerCase();
   const accents = {

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:mysold/l10n/app_localizations.dart';
 import 'package:mysold/widgets/app_selection_button.dart';
+import 'package:mysold/widgets/app_design.dart';
 
 String annualEntityAmount(
   BuildContext context,
@@ -45,6 +46,7 @@ class AnnualEntityRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final compact = AppDesign.compact(context);
     final value = percent;
     final rate = hidden
         ? '••••'
@@ -63,17 +65,17 @@ class AnnualEntityRow extends StatelessWidget {
       onPressed: onTap,
       backgroundColor: colors.surface,
       borderRadius: BorderRadius.circular(8),
-      padding: const EdgeInsets.fromLTRB(12, 12, 4, 12),
+      padding: EdgeInsets.fromLTRB(12, compact ? 6 : 12, 4, compact ? 6 : 12),
       child: Row(
         children: [
           Container(
-            width: 40,
-            height: 40,
+            width: compact ? 32 : 40,
+            height: compact ? 32 : 40,
             decoration: BoxDecoration(
               color: color.withValues(alpha: .12),
               borderRadius: BorderRadius.circular(8),
             ),
-            child: Icon(icon, color: color, size: 22),
+            child: Icon(icon, color: color, size: compact ? 18 : 22),
           ),
           const SizedBox(width: 12),
           Expanded(

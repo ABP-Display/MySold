@@ -1,4 +1,5 @@
 import 'package:mysold/widgets/app_select_field.dart';
+import 'transaction_choice_routes.dart';
 import 'package:mysold/widgets/app_design.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -74,6 +75,12 @@ class _AddTransferDialogState extends State<AddTransferDialog> {
             _oldTransaction!.sharedAccountId == entry.value.id)
           entry.key: entry.value.name,
   };
+  bool _isDestinationAllowed(String? id) =>
+      _selectable.containsKey(id) &&
+      (_isInvestmentWithdrawal ||
+          (id != _sourceAccountId &&
+              !(_shared.containsKey(_sourceAccountId) &&
+                  _shared.containsKey(id))));
 
   double _parseMoney(String value) {
     final parsed = double.tryParse(value.trim().replaceAll(',', '.')) ?? 0;
@@ -83,7 +90,6 @@ class _AddTransferDialogState extends State<AddTransferDialog> {
   @override
   void initState() {
     super.initState();
-    _loadDropdownData();
     if (_oldTransaction != null) {
       _amountCtrl.text = _oldTransaction!.amount.toStringAsFixed(2);
       _selectedDate = _oldTransaction!.date;
@@ -92,9 +98,14 @@ class _AddTransferDialogState extends State<AddTransferDialog> {
       _sourceInvestmentId = _oldTransaction!.investmentId;
       _isInvestmentWithdrawal = _sourceInvestmentId != null;
     }
+    _loadDropdownData();
   }
 
-  Future<void> _loadDropdownData() async {
+  Future<void> _loadDropdownData({
+    String? createdAccount,
+    String? createdAsset,
+    bool destination = false,
+  }) async {
     final userId = LocalAuth.instance.currentUser?.uid;
     if (userId == null) return;
     final references = context.read<UserDataProvider>();
@@ -144,14 +155,42 @@ class _AddTransferDialogState extends State<AddTransferDialog> {
       _investments = investments;
       _investmentHoldingAccounts = holdingAccounts;
       _investmentTypes = investmentTypes;
-      _sourceAccountId ??= _selectable.keys.firstOrNull;
-      _destinationAccountId ??= _selectable.keys
-          .where((id) => id != _sourceAccountId)
-          .firstOrNull;
-      _sourceInvestmentId = investments.containsKey(_sourceInvestmentId)
-          ? _sourceInvestmentId
-          : investments.keys.firstOrNull;
+      if (investments.containsKey(createdAsset))
+        _sourceInvestmentId = createdAsset;
+      if (_selectable.containsKey(createdAccount)) {
+        if (destination) {
+          if (!_isInvestmentWithdrawal &&
+              _shared.containsKey(createdAccount) &&
+              _shared.containsKey(_sourceAccountId)) {
+            _sourceAccountId = null;
+          }
+          _destinationAccountId = createdAccount;
+        } else {
+          _sourceAccountId = createdAccount;
+        }
+      }
+      if (!_isInvestmentWithdrawal &&
+          !_selectable.containsKey(_sourceAccountId)) {
+        _sourceAccountId = null;
+      }
+      if (!_isDestinationAllowed(_destinationAccountId))
+        _destinationAccountId = null;
+      if (!investments.containsKey(_sourceInvestmentId))
+        _sourceInvestmentId = null;
     });
+  }
+
+  Future<void> _addChoice(
+    TransactionChoice choice, {
+    bool destination = false,
+  }) async {
+    final created = await addTransactionChoice(context, choice);
+    if (!mounted || created == null) return;
+    await _loadDropdownData(
+      createdAccount: choice == TransactionChoice.account ? created : null,
+      createdAsset: choice == TransactionChoice.investment ? created : null,
+      destination: destination,
+    );
   }
 
   Future<void> _pickDate() async {
@@ -171,7 +210,8 @@ class _AddTransferDialogState extends State<AddTransferDialog> {
       return;
     }
 
-    if (_sourceAccountId == null || _destinationAccountId == null) {
+    if (!_selectable.containsKey(_sourceAccountId) ||
+        !_isDestinationAllowed(_destinationAccountId)) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(context.tr('Selectionnez deux comptes valides.')),
@@ -397,6 +437,9 @@ class _AddTransferDialogState extends State<AddTransferDialog> {
                           selected: !_isInvestmentWithdrawal,
                           onSelected: (_) => setState(() {
                             _isInvestmentWithdrawal = false;
+                            if (!_isDestinationAllowed(_destinationAccountId)) {
+                              _destinationAccountId = null;
+                            }
                           }),
                         ),
                       ),
@@ -410,11 +453,8 @@ class _AddTransferDialogState extends State<AddTransferDialog> {
                           selected: _isInvestmentWithdrawal,
                           onSelected: (_) => setState(() {
                             _isInvestmentWithdrawal = true;
-                            if (!_selectable.containsKey(
-                              _destinationAccountId,
-                            )) {
-                              _destinationAccountId =
-                                  _accounts.keys.firstOrNull;
+                            if (!_isDestinationAllowed(_destinationAccountId)) {
+                              _destinationAccountId = null;
                             }
                           }),
                         ),
@@ -460,6 +500,9 @@ class _AddTransferDialogState extends State<AddTransferDialog> {
                 const SizedBox(height: 12),
                 if (_isInvestmentWithdrawal)
                   AppSelectField<String>(
+                    key: const ValueKey('withdrawal-asset'),
+                    addLabel: context.tr('Ajouter un actif'),
+                    onAdd: () => _addChoice(TransactionChoice.investment),
                     value: _investments.containsKey(_sourceInvestmentId)
                         ? _sourceInvestmentId
                         : null,
@@ -485,6 +528,9 @@ class _AddTransferDialogState extends State<AddTransferDialog> {
                   )
                 else
                   AppSelectField<String>(
+                    key: const ValueKey('transfer-source'),
+                    addLabel: context.tr('Ajouter un compte'),
+                    onAdd: () => _addChoice(TransactionChoice.account),
                     value: _selectable.containsKey(_sourceAccountId)
                         ? _sourceAccountId
                         : null,
@@ -503,7 +549,7 @@ class _AddTransferDialogState extends State<AddTransferDialog> {
                     onChanged: (v) {
                       setState(() {
                         _sourceAccountId = v;
-                        if (_destinationAccountId == v) {
+                        if (!_isDestinationAllowed(_destinationAccountId)) {
                           _destinationAccountId = null;
                         }
                       });
@@ -516,18 +562,15 @@ class _AddTransferDialogState extends State<AddTransferDialog> {
                   ),
                 const SizedBox(height: 12),
                 AppSelectField<String>(
-                  value: _selectable.containsKey(_destinationAccountId)
+                  addLabel: context.tr('Ajouter un compte'),
+                  onAdd: () =>
+                      _addChoice(TransactionChoice.account, destination: true),
+                  value: _isDestinationAllowed(_destinationAccountId)
                       ? _destinationAccountId
                       : null,
                   hint: context.tr('Selectionner un compte'),
                   options: _selectable.entries
-                      .where(
-                        (e) =>
-                            _isInvestmentWithdrawal ||
-                            (e.key != _sourceAccountId &&
-                                (!_shared.containsKey(_sourceAccountId) ||
-                                    !_shared.containsKey(e.key))),
-                      )
+                      .where((e) => _isDestinationAllowed(e.key))
                       .map(
                         (e) => AppSelectOption(
                           value: e.key,

@@ -4,6 +4,7 @@ import 'package:intl/intl.dart' show NumberFormat, DateFormat;
 import 'package:mysold/l10n/app_localizations.dart';
 import 'package:mysold/models/month_operation_charts.dart';
 import 'transfer_sankey_layout.dart';
+import 'chart_tooltip.dart';
 
 const _flowColors = [
   Color(0xff77b8ae),
@@ -266,13 +267,45 @@ class _TransferSankeyChartState extends State<TransferSankeyChart> {
                   ),
                 ),
               );
-              if (height <= bounds.maxHeight + .1) return canvas;
-              return Scrollbar(
-                controller: _scroll,
-                child: SingleChildScrollView(
-                  controller: _scroll,
-                  child: canvas,
-                ),
+              final scrollable = height > bounds.maxHeight + .1;
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (scrollable)
+                    Scrollbar(
+                      controller: _scroll,
+                      child: SingleChildScrollView(
+                        controller: _scroll,
+                        child: canvas,
+                      ),
+                    )
+                  else
+                    canvas,
+                  Positioned.fill(
+                    child: ListenableBuilder(
+                      listenable: Listenable.merge([_hover, _scroll]),
+                      builder: (context, _) {
+                        final index = _hover.value;
+                        if (index == null) return const SizedBox.shrink();
+                        final anchor = painter.hitRects[index]!.center
+                            .translate(
+                              0,
+                              _scroll.hasClients ? -_scroll.offset : 0,
+                            );
+                        if (!(Offset.zero & bounds.biggest).contains(anchor)) {
+                          return const SizedBox.shrink();
+                        }
+                        final route = widget.routes[index];
+                        return ChartTooltipOverlay(
+                          anchor: anchor,
+                          title:
+                              '${_source(context, route)} → ${_target(context, route)}',
+                          amount: widget.money(route.total),
+                        );
+                      },
+                    ),
+                  ),
+                ],
               );
             },
           ),

@@ -9,6 +9,7 @@ import 'package:provider/provider.dart';
 import 'package:mysold/data/document_store.dart';
 import 'package:mysold/l10n/app_localizations.dart';
 import 'package:mysold/models/monthly_analytics.dart';
+import 'package:mysold/models/month_end_forecast.dart';
 import 'package:mysold/models/month_comparison.dart';
 import 'package:mysold/models/transaction_model.dart';
 import 'package:mysold/providers/user_data_provider.dart';
@@ -40,6 +41,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
   late DateTime _reference = _prior(_selected);
   final _cache = BoundedAsyncCache<DateTime, _MonthSource>(capacity: 14);
   Future<List<_MonthSource>>? _references;
+  Future<List<_MonthSource>>? _forecastHistory;
   bool _average = false;
   bool _followPrevious = true;
   // Keep chart preferences while a newly selected month is loading.
@@ -77,7 +79,10 @@ class _AnalyticsPageState extends State<AnalyticsPage>
         _selected = current;
         if (_followPrevious) _reference = _prior(current);
       }
-      if (_calendar != current) _references = null;
+      if (_calendar != current) {
+        _references = null;
+        _forecastHistory = null;
+      }
       _calendar = current;
     });
   }
@@ -165,6 +170,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
     setState(() {
       _cache.clear();
       _references = null;
+      _forecastHistory = null;
     });
     await _load(_selected);
     await _sources();
@@ -182,6 +188,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
       _financialVersion = user.financialDataVersion;
       _cache.clear();
       _references = null;
+      _forecastHistory = null;
     }
     Widget header() => MonthPageHeader(
       title: context.tr('Stats mensuelles'),
@@ -228,11 +235,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
           (_) => header(),
           (_) =>
               MonthlyOverview(data: first, currency: currency, hidden: hidden),
-          (_) => MonthlyProjection(
-            data: first,
-            currency: currency,
-            hidden: hidden,
-          ),
+          (_) => _projection(first, currency: currency, hidden: hidden),
           (_) => _comparison(first, currency: currency, hidden: hidden),
         ];
         return RefreshIndicator(
@@ -240,6 +243,53 @@ class _AnalyticsPageState extends State<AnalyticsPage>
           child: LazySectionList(gaps: const [16, 16, 16], sections: sections),
         );
       },
+    );
+  }
+
+  Widget _projection(
+    MonthlyAnalytics data, {
+    required String currency,
+    required bool hidden,
+  }) {
+    Widget panel(Iterable<_MonthSource> samples, {bool loading = false}) {
+      final now = DateTime.now();
+      return MonthlyProjection(
+        data: data,
+        forecast: MonthEndForecast.estimate(
+          data,
+          samples.map((s) => s.derive(now)),
+        ),
+        forecastLoading: loading,
+        currency: currency,
+        hidden: hidden,
+      );
+    }
+
+    if (!data.isCurrent || data.elapsedDays == data.daysInMonth) {
+      return panel(const []);
+    }
+    final months = forecastReferenceMonths(data.month);
+    final ready = months.map(_readySource).nonNulls.toList();
+    if (ready.length == months.length) return panel(ready);
+    _forecastHistory ??= () async {
+      final samples = <_MonthSource>[];
+      for (final month in months) {
+        if (!mounted) break;
+        try {
+          samples.add(await _load(month));
+        } catch (_) {
+          // Other months may still provide a forecast if one request fails.
+        }
+      }
+      return samples;
+    }();
+    return FutureBuilder<List<_MonthSource>>(
+      key: ValueKey(data.month),
+      future: _forecastHistory,
+      builder: (context, snapshot) => panel(
+        snapshot.data ?? ready,
+        loading: snapshot.connectionState != ConnectionState.done,
+      ),
     );
   }
 

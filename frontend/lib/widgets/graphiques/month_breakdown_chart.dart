@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart' show NumberFormat;
 import 'app_charts.dart';
+import 'chart_tooltip.dart';
 
 class MonthPieSlice {
   final String? id;
@@ -29,6 +30,7 @@ class MonthBreakdownChart extends StatefulWidget {
 class _MonthBreakdownChartState extends State<MonthBreakdownChart> {
   int? _selected, _hovered, _legendPreview;
   bool _animate = false;
+  Offset _hoverAnchor = Offset.zero;
   int? get _active => _legendPreview ?? _hovered ?? _selected;
 
   @override
@@ -56,10 +58,11 @@ class _MonthBreakdownChartState extends State<MonthBreakdownChart> {
     });
   }
 
-  void _hover(int? index) {
+  void _hover(int? index, [Offset? anchor]) {
     if (index != _hovered)
       setState(() {
         _hovered = index;
+        if (anchor != null) _hoverAnchor = anchor;
         _animate = true;
       });
   }
@@ -144,84 +147,89 @@ class _MonthBreakdownChartState extends State<MonthBreakdownChart> {
                         ring,
                         extra,
                       ),
+                      event.localPosition,
                     ),
                     onExit: (_) => _hover(null),
-                    child: Tooltip(
-                      message: hovered == null
-                          ? ''
-                          : '${hovered.label} · ${widget.money(hovered.cents)} · ${percentOf(hovered)}',
-                      child: GestureDetector(
-                        // Accessible selection is exposed by the legend buttons;
-                        // the canvas needs the original pointer coordinates.
-                        excludeFromSemantics: true,
-                        behavior: HitTestBehavior.opaque,
-                        onTapUp: (event) => _select(
-                          _hit(
-                            event.localPosition,
-                            Size.square(donutSize),
-                            inner,
-                            ring,
-                            extra,
-                          ),
+                    child: GestureDetector(
+                      // Accessible selection is exposed by the legend buttons;
+                      // the canvas needs the original pointer coordinates.
+                      excludeFromSemantics: true,
+                      behavior: HitTestBehavior.opaque,
+                      onTapUp: (event) => _select(
+                        _hit(
+                          event.localPosition,
+                          Size.square(donutSize),
+                          inner,
+                          ring,
+                          extra,
                         ),
-                        child: Stack(
-                          alignment: Alignment.center,
-                          children: [
-                            AppPieChart(
-                              PieChartData(
-                                startDegreeOffset: -90,
-                                sectionsSpace: 0,
-                                centerSpaceRadius: inner,
-                                pieTouchData: PieTouchData(enabled: false),
-                                sections: [
-                                  for (var i = 0; i < widget.slices.length; i++)
-                                    PieChartSectionData(
-                                      value: widget.slices[i].cents.toDouble(),
-                                      color: widget.slices[i].color,
-                                      radius: ring + (i == _active ? extra : 0),
-                                      showTitle: false,
-                                    ),
-                                ],
-                              ),
-                              duration: duration,
-                              curve: const Cubic(.23, 1, .32, 1),
+                      ),
+                      child: Stack(
+                        alignment: Alignment.center,
+                        children: [
+                          AppPieChart(
+                            PieChartData(
+                              startDegreeOffset: -90,
+                              sectionsSpace: 0,
+                              centerSpaceRadius: inner,
+                              pieTouchData: PieTouchData(enabled: false),
+                              sections: [
+                                for (var i = 0; i < widget.slices.length; i++)
+                                  PieChartSectionData(
+                                    value: widget.slices[i].cents.toDouble(),
+                                    color: widget.slices[i].color,
+                                    radius: ring + (i == _active ? extra : 0),
+                                    showTitle: false,
+                                  ),
+                              ],
                             ),
-                            IgnorePointer(
-                              child: SizedBox(
-                                width: inner * 1.8,
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
+                            duration: duration,
+                            curve: const Cubic(.23, 1, .32, 1),
+                          ),
+                          IgnorePointer(
+                            child: SizedBox(
+                              width: inner * 1.8,
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(
+                                      widget.money(selected?.cents ?? total),
+                                      key: const ValueKey(
+                                        'month-pie-center-amount',
+                                      ),
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                  if (percent != null)
                                     FittedBox(
                                       fit: BoxFit.scaleDown,
                                       child: Text(
-                                        widget.money(selected?.cents ?? total),
-                                        key: const ValueKey(
-                                          'month-pie-center-amount',
-                                        ),
-                                        style: const TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w700,
+                                        percent,
+                                        style: TextStyle(
+                                          fontSize: 10,
+                                          color: colors.onSurfaceVariant,
                                         ),
                                       ),
                                     ),
-                                    if (percent != null)
-                                      FittedBox(
-                                        fit: BoxFit.scaleDown,
-                                        child: Text(
-                                          percent,
-                                          style: TextStyle(
-                                            fontSize: 10,
-                                            color: colors.onSurfaceVariant,
-                                          ),
-                                        ),
-                                      ),
-                                  ],
-                                ),
+                                ],
                               ),
                             ),
-                          ],
-                        ),
+                          ),
+                          if (hovered != null)
+                            Positioned.fill(
+                              child: ChartTooltipOverlay(
+                                anchor: _hoverAnchor,
+                                title:
+                                    '${hovered.label} · ${percentOf(hovered)}',
+                                amount: widget.money(hovered.cents),
+                              ),
+                            ),
+                        ],
                       ),
                     ),
                   ),

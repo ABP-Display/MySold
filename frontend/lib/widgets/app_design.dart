@@ -6,10 +6,12 @@ abstract final class AppDesign {
   static const contentWidth = 1280.0;
   static const mobileBreakpoint = 760.0;
   static const radius = 12.0;
+  static bool compact(BuildContext context) =>
+      MediaQuery.sizeOf(context).width < mobileBreakpoint;
   static TextStyle pageTitle(BuildContext context) => Theme.of(context)
       .textTheme
       .headlineMedium!
-      .copyWith(fontSize: 28, fontWeight: FontWeight.w600, letterSpacing: -0.8);
+      .copyWith(fontSize: 28, fontWeight: FontWeight.w600, letterSpacing: 0);
   static Color border(BuildContext context) =>
       Theme.of(context).colorScheme.outline.withValues(alpha: 0.38);
   static BoxDecoration panel(BuildContext context) => BoxDecoration(
@@ -100,7 +102,11 @@ AppBar appPageBar(
                     actionsInset)
                 .clamp(1, double.infinity),
       );
-  final height = (measurement.height + 24).clamp(76.0, double.infinity);
+  final compact = AppDesign.compact(context);
+  final height = (measurement.height + (compact ? 16 : 24)).clamp(
+    compact ? 57.0 : 76.0,
+    double.infinity,
+  );
   measurement.dispose();
   return AppBar(
     leading: leading,
@@ -355,8 +361,13 @@ class AppOperationCard extends StatelessWidget {
 }
 
 class AppMetricGrid extends StatelessWidget {
-  final List<Widget> children;
-  const AppMetricGrid({super.key, required this.children});
+  final List<AppMetricCard> children;
+  final bool equalHeight;
+  const AppMetricGrid({
+    super.key,
+    required this.children,
+    this.equalHeight = false,
+  });
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
@@ -367,11 +378,21 @@ class AppMetricGrid extends StatelessWidget {
           ? 2
           : 1;
       final width = (constraints.maxWidth - (columns - 1) * 12) / columns;
+      double? height;
+      if (equalHeight && children.isNotEmpty) {
+        // Measure the text at the real column width, including system scaling.
+        height = children
+            .map((card) => card._heightAt(context, width))
+            .reduce((a, b) => a > b ? a : b)
+            .ceilToDouble();
+      }
       return Wrap(
         spacing: 12,
         runSpacing: 12,
         children: children
-            .map((child) => SizedBox(width: width, child: child))
+            .map(
+              (child) => SizedBox(width: width, height: height, child: child),
+            )
             .toList(),
       );
     },
@@ -379,6 +400,10 @@ class AppMetricGrid extends StatelessWidget {
 }
 
 class AppMetricCard extends StatelessWidget {
+  static const _padding = EdgeInsets.all(16);
+  static const _gap = 16.0;
+  static const _iconSize = 18.0;
+  static const _iconGap = 8.0;
   final String label, value;
   final IconData icon;
   final Color color;
@@ -389,38 +414,76 @@ class AppMetricCard extends StatelessWidget {
     required this.icon,
     required this.color,
   });
+
+  TextStyle _labelStyle(BuildContext context) => TextStyle(
+    fontSize: 12,
+    color: Theme.of(context).colorScheme.onSurfaceVariant,
+  );
+
+  TextStyle _valueStyle(double contentWidth) => TextStyle(
+    fontSize: contentWidth < 160 ? 18 : 22,
+    fontWeight: FontWeight.w600,
+    letterSpacing: 0,
+  );
+
+  double _heightAt(BuildContext context, double width) {
+    final padding = _padding.add(AppDesign.panel(context).padding);
+    final contentWidth = (width - padding.horizontal).clamp(
+      0.0,
+      double.infinity,
+    );
+    final defaults = DefaultTextStyle.of(context);
+    final bold = MediaQuery.boldTextOf(context);
+    final painter = TextPainter(
+      textAlign: defaults.textAlign ?? TextAlign.start,
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      locale: Localizations.maybeLocaleOf(context),
+      maxLines: defaults.maxLines,
+      textHeightBehavior: defaults.textHeightBehavior,
+      textWidthBasis: defaults.textWidthBasis,
+    );
+    double measure(String text, TextStyle style, double width) {
+      final merged = defaults.style.merge(style);
+      painter.text = TextSpan(
+        text: text,
+        style: bold ? merged.copyWith(fontWeight: FontWeight.bold) : merged,
+      );
+      painter.layout(maxWidth: width);
+      return painter.height;
+    }
+
+    final labelHeight = measure(
+      label,
+      _labelStyle(context),
+      (contentWidth - _iconSize - _iconGap).clamp(0.0, double.infinity),
+    );
+    final valueHeight = measure(value, _valueStyle(contentWidth), contentWidth);
+    painter.dispose();
+    return padding.vertical +
+        (labelHeight > _iconSize ? labelHeight : _iconSize) +
+        _gap +
+        valueHeight;
+  }
+
   @override
   Widget build(BuildContext context) => AppPanel(
-    padding: const EdgeInsets.all(16),
+    padding: _padding,
     child: LayoutBuilder(
       builder: (context, constraints) => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(
-                child: Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Icon(icon, color: color, size: 18),
+              Expanded(child: Text(label, style: _labelStyle(context))),
+              const SizedBox(width: _iconGap),
+              Icon(icon, color: color, size: _iconSize),
             ],
           ),
-          const SizedBox(height: 16),
-          Text(
-            value,
-            style: TextStyle(
-              fontSize: constraints.maxWidth < 160 ? 18 : 22,
-              fontWeight: FontWeight.w600,
-              letterSpacing: -0.5,
-            ),
-          ),
+          const SizedBox(height: _gap),
+          Text(value, style: _valueStyle(constraints.maxWidth)),
         ],
       ),
     ),

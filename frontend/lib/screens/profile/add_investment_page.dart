@@ -93,8 +93,8 @@ class _AddInvestmentPageState extends State<AddInvestmentPage> {
 
     try {
       final batch = DocumentStore.instance.batch();
+      final investmentRef = ref.doc(widget.investmentId);
       if (_isEditing) {
-        final investmentRef = ref.doc(widget.investmentId);
         batch.update(investmentRef, data);
 
         if (_initialHoldingAccountId == _holdingAccountId) {
@@ -118,7 +118,6 @@ class _AddInvestmentPageState extends State<AddInvestmentPage> {
         }
       } else {
         data['createdAt'] = FieldValue.serverTimestamp();
-        final investmentRef = ref.doc();
         batch.set(investmentRef, data);
         if (_holdingAccountId != null && balance != 0) {
           batch.update(_accountsRef.doc(_holdingAccountId), {
@@ -133,7 +132,7 @@ class _AddInvestmentPageState extends State<AddInvestmentPage> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(context.tr('Investissement enregistre'))),
       );
-      Navigator.pop(context, true);
+      Navigator.pop(context, investmentRef.id);
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(

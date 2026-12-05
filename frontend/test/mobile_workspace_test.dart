@@ -318,7 +318,7 @@ void main() {
         );
         expect(
           size,
-          closeTo(13 * (width < 760 && scale == 1 ? 1.15 : scale), .001),
+          closeTo(13 * scale * (width < 760 ? 1.15 * .75 : 1), .001),
         );
       });
     }

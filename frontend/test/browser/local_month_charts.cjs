@@ -114,14 +114,17 @@ const categoriesOnly=process.env.MYSOLD_CATEGORY_CHARTS_ONLY==='1';
           await page.mouse.move(entry.x+entry.width/2,entry.y+entry.height/2);
           await page.waitForTimeout(800);
           assert.ok((await plot.ariaSnapshot()).includes('%'),'Legend hover grows the related slice');
-          assert.ok(!(await page.locator('body').ariaSnapshot()).includes('€ ·'),
+          assert.equal(await page.locator('[flt-semantics-identifier="chart-info-tooltip"]').count(),0,
             'Legend hover must not show an annotation');
           await page.screenshot({path:path.join(output,`local-income-legend-hover-${width}.png`)});
           await page.mouse.move(2,2);await page.waitForTimeout(220);
           assert.ok(!(await plot.ariaSnapshot()).includes('%'),'Leaving the legend clears its transient preview');
           await page.mouse.move(left.x+left.width/2+radius*.37,left.y+left.height/2);
           await page.waitForTimeout(800);
-          assert.ok((await page.locator('body').ariaSnapshot()).includes('€ ·'),
+          const annotation=page.locator('[flt-semantics-identifier="chart-info-tooltip"]');
+          await annotation.waitFor();
+          const details=await annotation.ariaSnapshot();
+          assert.ok(details.includes('€')&&details.includes('%'),
             'Chart hover must preserve its amount and share annotation');
           await page.screenshot({path:path.join(output,`local-income-chart-hover-${width}.png`)});
           await page.mouse.move(2,2);await page.waitForTimeout(250);

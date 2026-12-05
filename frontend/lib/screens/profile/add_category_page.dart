@@ -14,12 +14,14 @@ class AddCategoryPage extends StatefulWidget {
   final String userId;
   final String? categoryId;
   final Map<String, dynamic>? existingData;
+  final String initialType;
 
   const AddCategoryPage({
     super.key,
     required this.userId,
     this.categoryId,
     this.existingData,
+    this.initialType = 'expense',
   });
 
   @override
@@ -30,7 +32,7 @@ class _AddCategoryPageState extends State<AddCategoryPage> {
   final _formKey = GlobalKey<FormState>();
   final _nameCtrl = TextEditingController();
 
-  String _type = 'expense';
+  late String _type = widget.initialType;
   Color _color = Colors.blue;
   IconData _icon = Icons.category;
   bool _isSaving = false;
@@ -72,11 +74,12 @@ class _AddCategoryPageState extends State<AddCategoryPage> {
         .collection('categories');
 
     try {
+      final saved = ref.doc(widget.categoryId);
       if (_isEditing) {
-        await ref.doc(widget.categoryId).update(data);
+        await saved.update(data);
       } else {
         data['createdAt'] = FieldValue.serverTimestamp();
-        await ref.add(data);
+        await saved.set(data);
       }
 
       if (!mounted) return;
@@ -84,7 +87,7 @@ class _AddCategoryPageState extends State<AddCategoryPage> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(context.tr('Categorie enregistree'))),
       );
-      Navigator.pop(context, true);
+      Navigator.pop(context, saved.id);
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(

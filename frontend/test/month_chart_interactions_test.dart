@@ -12,6 +12,7 @@ import 'package:mysold/widgets/graphiques/investment_sections_chart.dart';
 import 'package:mysold/widgets/graphiques/month_breakdown_chart.dart';
 import 'package:mysold/widgets/graphiques/month_money_axis.dart';
 import 'package:mysold/widgets/graphiques/chart_info_region.dart';
+import 'package:mysold/widgets/graphiques/chart_tooltip.dart';
 
 const slices = [
   MonthPieSlice('salary', 'Salaire', 75000, Colors.green),
@@ -184,6 +185,14 @@ void main() {
     expect(stacks.map((s) => (s.fromY, s.toY)), [(0.0, 120.1), (120.1, 200.3)]);
     expect(find.text('200.30 €'), findsOneWidget);
     expect(find.textContaining('%'), findsNothing);
+    final tooltips = tester.widgetList<Tooltip>(find.byType(Tooltip));
+    final tooltip = tooltips.firstWhere(
+      (t) => t.richMessage?.toPlainText().contains('200.30 €') ?? false,
+    );
+    final style = ChartTooltipStyle(
+      Theme.of(tester.element(find.byType(BarChart))).colorScheme,
+    );
+    expect(tooltip.decoration, style.decoration);
     await tester.tapAt(
       tester.getTopLeft(find.byType(BarChart)) + const Offset(90, 60),
     );
@@ -227,16 +236,11 @@ void main() {
     await tester.pump();
     await mouse.moveTo(rect.center + Offset(rect.width * .37, 0));
     await tester.pumpAndSettle();
-    expect(
-      tester
-          .widgetList<Tooltip>(find.byType(Tooltip))
-          .any(
-            (t) =>
-                (t.message ?? '').contains('750.00 €') &&
-                (t.message ?? '').contains('%'),
-          ),
-      isTrue,
+    final info = tester.widget<ChartTooltipOverlay>(
+      find.byType(ChartTooltipOverlay),
     );
+    expect(info.title, contains('%'));
+    expect(info.amount, '750.00 €');
     expect(
       pie(tester).data.sections.first.radius,
       greaterThan(pie(tester).data.sections.last.radius),
@@ -268,12 +272,7 @@ void main() {
           .data,
       '250.00 €',
     );
-    expect(
-      tester
-          .widgetList<Tooltip>(find.byType(Tooltip))
-          .where((t) => (t.message ?? '').isNotEmpty),
-      isEmpty,
-    );
+    expect(find.byType(ChartTooltipOverlay), findsNothing);
     await mouse.moveTo(Offset.zero);
     await tester.pumpAndSettle();
     expect(

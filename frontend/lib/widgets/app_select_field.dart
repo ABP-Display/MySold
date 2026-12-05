@@ -18,8 +18,10 @@ class AppSelectOption<T> {
 }
 
 class _Selection<T> {
-  final T value;
-  const _Selection(this.value);
+  final T? value;
+  final bool add;
+  const _Selection(this.value) : add = false;
+  const _Selection.add() : value = null, add = true;
 }
 
 /// A themed form selector with a searchable list and a responsive sheet/dialog.
@@ -29,6 +31,8 @@ class AppSelectField<T> extends FormField<T> {
   final String? hint;
   final IconData icon;
   final ValueChanged<T?>? onChanged;
+  final String? addLabel;
+  final Future<void> Function()? onAdd;
   AppSelectField({
     super.key,
     required this.label,
@@ -37,6 +41,8 @@ class AppSelectField<T> extends FormField<T> {
     T? value,
     this.hint,
     this.onChanged,
+    this.addLabel,
+    this.onAdd,
     super.validator,
   }) : super(
          initialValue: value,
@@ -64,9 +70,14 @@ class _AppSelectFieldState<T> extends FormFieldState<T> {
         options: field.options,
         selected: value,
         defaultIcon: field.icon,
+        addLabel: field.onAdd != null ? field.addLabel : null,
       ),
     );
     if (!mounted || selection == null) return;
+    if (selection.add) {
+      await field.onAdd?.call();
+      return;
+    }
     didChange(selection.value);
     field.onChanged?.call(selection.value);
   }
@@ -115,11 +126,13 @@ class _SelectList<T> extends StatefulWidget {
   final List<AppSelectOption<T>> options;
   final T? selected;
   final IconData defaultIcon;
+  final String? addLabel;
   const _SelectList({
     required this.label,
     required this.options,
     required this.selected,
     required this.defaultIcon,
+    this.addLabel,
   });
   @override
   State<_SelectList<T>> createState() => _SelectListState<T>();
@@ -257,6 +270,14 @@ class _SelectListState<T> extends State<_SelectList<T>> {
                     },
                   ),
           ),
+          if (widget.addLabel case final label?) ...[
+            const Divider(height: 16),
+            OutlinedButton.icon(
+              onPressed: () => Navigator.pop(context, _Selection<T>.add()),
+              icon: const Icon(Icons.add),
+              label: Text(label),
+            ),
+          ],
         ],
       ),
     );

@@ -10,6 +10,8 @@ import 'package:provider/provider.dart';
 import 'package:mysold/widgets/entity_lifecycle.dart';
 import 'package:mysold/l10n/app_localizations.dart';
 import 'package:mysold/models/investment_type.dart';
+import 'package:mysold/models/category_filter.dart';
+import 'package:mysold/widgets/management_search_bar.dart';
 import 'package:mysold/screens/profile/add_investment_page.dart';
 import 'package:mysold/providers/user_data_provider.dart';
 import 'package:mysold/screens/settings/currency_provider.dart';
@@ -34,6 +36,14 @@ class _InvestmentPageState extends State<InvestmentPage> {
   bool get _showArchives => widget.showArchives;
   List<InvestmentTypeOption> _typeOptions = investmentTypeOptions;
   Set<String> _selectedTypes = {};
+  final _search = TextEditingController();
+  CategoryOrder _order = CategoryOrder.amountDescending;
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
   late Stream<QuerySnapshot<Map<String, dynamic>>> _accountsStream,
       _investmentsStream;
 
@@ -94,6 +104,8 @@ class _InvestmentPageState extends State<InvestmentPage> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.userId != widget.userId) {
       _selectedTypes = {};
+      _search.clear();
+      _order = CategoryOrder.amountDescending;
       _accountsStream = _accountsRef.snapshots();
       _investmentsStream = _investmentsRef.snapshots();
     }
@@ -118,7 +130,7 @@ class _InvestmentPageState extends State<InvestmentPage> {
       ),
     );
 
-    if (result == true && mounted) {
+    if (result is String && mounted) {
       setState(() {});
     }
   }
@@ -140,36 +152,12 @@ class _InvestmentPageState extends State<InvestmentPage> {
             ),
         ],
       ),
-      floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
       floatingActionButton: _showArchives
           ? null
-          : Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  FloatingActionButton(
-                    key: const ValueKey('investment-filter'),
-                    heroTag: 'investment-filter',
-                    tooltip: context.tr('Filtres'),
-                    onPressed: _openFilter,
-                    child: Badge(
-                      isLabelVisible: _selectedTypes.isNotEmpty,
-                      label: Text('${_selectedTypes.length}'),
-                      child: Icon(
-                        _selectedTypes.isEmpty
-                            ? Icons.filter_list
-                            : Icons.filter_list_alt,
-                      ),
-                    ),
-                  ),
-                  FloatingActionButton.extended(
-                    onPressed: () => _openAddInvestment(),
-                    icon: const Icon(Icons.add),
-                    label: Text(context.tr('Actif')),
-                  ),
-                ],
-              ),
+          : FloatingActionButton.extended(
+              onPressed: () => _openAddInvestment(),
+              icon: const Icon(Icons.add),
+              label: Text(context.tr('Actif')),
             ),
       body: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
         stream: _accountsStream,
@@ -194,19 +182,29 @@ class _InvestmentPageState extends State<InvestmentPage> {
 
               final investments = (snapshot.data?.docs ?? []).map((doc) {
                 return _InvestmentViewModel.fromFirestore(doc, accounts);
-              }).toList()..sort((a, b) => b.balance.compareTo(a.balance));
-              final filtered = investments.where((investment) {
-                if (investment.archived != _showArchives) return false;
-                if (_showArchives) return true;
-                return _selectedTypes.isEmpty ||
-                    _selectedTypes.contains(
-                      investmentTypeOption(
-                        investment.investmentType,
-                        options: _typeOptions,
-                      ).value,
-                    );
               }).toList();
-              final filteredTotal = filtered.fold(
+              final filter = CategoryFilter(query: _search.text, order: _order);
+              final filtered =
+                  investments.where((investment) {
+                    if (investment.archived != _showArchives) return false;
+                    if (!filter.matches(investment.name, investment.balance))
+                      return false;
+                    if (_showArchives) return true;
+                    return _selectedTypes.isEmpty ||
+                        _selectedTypes.contains(
+                          investmentTypeOption(
+                            investment.investmentType,
+                            options: _typeOptions,
+                          ).value,
+                        );
+                  }).toList()..sort(
+                    (a, b) =>
+                        filter.compare(a.name, a.balance, b.name, b.balance),
+                  );
+              final activeInvestments = investments.where(
+                (investment) => !investment.archived,
+              );
+              final portfolioTotal = activeInvestments.fold(
                 0.0,
                 (sum, investment) => sum + investment.balance,
               );
@@ -220,8 +218,8 @@ class _InvestmentPageState extends State<InvestmentPage> {
                   children: [
                     if (!_showArchives) ...[
                       _buildHeader(
-                        count: filtered.length,
-                        total: filteredTotal,
+                        count: activeInvestments.length,
+                        total: portfolioTotal,
                         currency: currency,
                         privacy: privacy,
                         usedTypes: investments
@@ -230,7 +228,47 @@ class _InvestmentPageState extends State<InvestmentPage> {
                       ),
                       const SizedBox(height: 16),
                     ],
-                    if (filtered.isEmpty) _buildEmptyState(),
+                    ManagementSearchBar(
+                      searchLabel: 'Rechercher un actif',
+                      controller: _search,
+                      order: _order,
+                      onSearch: (_) => setState(() {}),
+                      onOrder: (order) => setState(() => _order = order),
+                      trailing: _showArchives
+                          ? null
+                          : IconButton.outlined(
+                              key: const ValueKey('investment-filter'),
+                              tooltip: context.tr('Catégories'),
+                              onPressed: _openFilter,
+                              style: IconButton.styleFrom(
+                                side: BorderSide(
+                                  color: Theme.of(
+                                    context,
+                                  ).colorScheme.outlineVariant,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                              ),
+                              icon: Badge.count(
+                                count: _selectedTypes.length,
+                                isLabelVisible: _selectedTypes.isNotEmpty,
+                                child: const Icon(Icons.category_outlined),
+                              ),
+                            ),
+                    ),
+                    const SizedBox(height: 16),
+                    if (filtered.isEmpty)
+                      if (_search.text.trim().isNotEmpty ||
+                          _selectedTypes.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Center(
+                            child: Text(context.tr('Aucun résultat')),
+                          ),
+                        )
+                      else
+                        _buildEmptyState(),
                     ...filtered.map(
                       (investment) => Padding(
                         padding: const EdgeInsets.only(bottom: 12),

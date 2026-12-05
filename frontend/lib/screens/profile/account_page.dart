@@ -5,6 +5,8 @@ import 'package:mysold/screens/profile/entity_evolution_page.dart';
 import 'package:mysold/data/api_client.dart';
 import 'package:mysold/data/document_store.dart';
 import 'package:mysold/models/account_balance_totals.dart';
+import 'package:mysold/models/category_filter.dart';
+import 'package:mysold/widgets/management_search_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
 import 'package:intl/intl.dart';
@@ -37,6 +39,13 @@ class _ComptePageState extends State<ComptePage> {
   late Future<List<SharedAccountSummary>> _sharedAccounts =
       SharedAccountsService.list();
   bool _joining = false;
+  final _search = TextEditingController();
+  CategoryOrder _order = CategoryOrder.amountDescending;
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -48,6 +57,8 @@ class _ComptePageState extends State<ComptePage> {
   void didUpdateWidget(covariant ComptePage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.userId != widget.userId) {
+      _search.clear();
+      _order = CategoryOrder.amountDescending;
       _accountsStream = _accountsRef.snapshots();
       _sharedAccounts = SharedAccountsService.list();
     }
@@ -75,7 +86,7 @@ class _ComptePageState extends State<ComptePage> {
     if (!mounted) return;
     if (result is SharedAccountSummary) {
       await _openSharedAccount(result);
-    } else if (result == true) {
+    } else if (result is String) {
       setState(() {});
     }
   }
@@ -223,6 +234,32 @@ class _ComptePageState extends State<ComptePage> {
                     cents: account.balanceCents,
                   ),
               ]);
+              final filter = CategoryFilter(query: _search.text, order: _order);
+              final entries =
+                  [
+                        for (final account in accounts)
+                          (
+                            name: account.name,
+                            amount: account.balance,
+                            personal: account,
+                            joint: null as SharedAccountSummary?,
+                          ),
+                        for (final account in shared)
+                          (
+                            name: account.name,
+                            amount: account.balanceCents / 100,
+                            personal: null as _AccountViewModel?,
+                            joint: account,
+                          ),
+                      ]
+                      .where(
+                        (entry) => filter.matches(entry.name, entry.amount),
+                      )
+                      .toList()
+                    ..sort(
+                      (a, b) =>
+                          filter.compare(a.name, a.amount, b.name, b.amount),
+                    );
               if (accounts.isEmpty &&
                   shared.isEmpty &&
                   sharedSnapshot.hasData &&
@@ -234,55 +271,69 @@ class _ComptePageState extends State<ComptePage> {
                 }
                 return _buildEmptyState();
               }
-              Widget accountList(Map<String, Map<String, dynamic>> analysis) =>
-                  ListView(
-                    dragStartBehavior: DragStartBehavior.down,
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
-                    children: [
-                      if (!_showArchives && totals.isNotEmpty) ...[
-                        _buildHeader(
-                          accounts.length + shared.length,
-                          totals,
-                          privacy,
-                          personalOnly: !sharedSnapshot.hasData,
+              Widget accountList(
+                Map<String, Map<String, dynamic>> analysis,
+              ) => ListView(
+                dragStartBehavior: DragStartBehavior.down,
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+                children: [
+                  if (!_showArchives && totals.isNotEmpty) ...[
+                    _buildHeader(
+                      accounts.length + shared.length,
+                      totals,
+                      privacy,
+                      personalOnly: !sharedSnapshot.hasData,
+                    ),
+                    const SizedBox(height: 16),
+                  ],
+                  ManagementSearchBar(
+                    searchLabel: 'Rechercher un compte',
+                    controller: _search,
+                    order: _order,
+                    onSearch: (_) => setState(() {}),
+                    onOrder: (order) => setState(() => _order = order),
+                  ),
+                  const SizedBox(height: 16),
+                  if (entries.isEmpty &&
+                      (accounts.isNotEmpty || shared.isNotEmpty))
+                    Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Center(child: Text(context.tr('Aucun résultat'))),
+                    ),
+                  for (final entry in entries)
+                    if (entry.personal case final account?)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: _buildAccountCard(
+                          account: account,
+                          analysis: analysis,
+                          currency: currency,
+                          privacy: privacy,
                         ),
-                        const SizedBox(height: 16),
-                      ],
-                      ...accounts.map(
-                        (account) => Padding(
-                          padding: const EdgeInsets.only(bottom: 12),
-                          child: _buildAccountCard(
-                            account: account,
-                            analysis: analysis,
-                            currency: currency,
-                            privacy: privacy,
-                          ),
+                      )
+                    else
+                      _buildSharedAccount(entry.joint!, privacy),
+                  if (!sharedSnapshot.hasData &&
+                      sharedSnapshot.connectionState == ConnectionState.waiting)
+                    const Padding(
+                      padding: EdgeInsets.all(16),
+                      child: Center(child: CircularProgressIndicator()),
+                    ),
+                  if (sharedSnapshot.hasError)
+                    ListTile(
+                      title: Text(
+                        context.tr(
+                          'Impossible de charger les comptes partagés.',
                         ),
                       ),
-                      for (final account in shared)
-                        _buildSharedAccount(account, privacy),
-                      if (!sharedSnapshot.hasData &&
-                          sharedSnapshot.connectionState ==
-                              ConnectionState.waiting)
-                        const Padding(
-                          padding: EdgeInsets.all(16),
-                          child: Center(child: CircularProgressIndicator()),
-                        ),
-                      if (sharedSnapshot.hasError)
-                        ListTile(
-                          title: Text(
-                            context.tr(
-                              'Impossible de charger les comptes partagés.',
-                            ),
-                          ),
-                          trailing: IconButton(
-                            tooltip: context.tr('Actualiser'),
-                            onPressed: _reloadShared,
-                            icon: const Icon(Icons.refresh),
-                          ),
-                        ),
-                    ],
-                  );
+                      trailing: IconButton(
+                        tooltip: context.tr('Actualiser'),
+                        onPressed: _reloadShared,
+                        icon: const Icon(Icons.refresh),
+                      ),
+                    ),
+                ],
+              );
               if (accounts.isEmpty) return accountList(const {});
               return AnnualAnalysisScope(
                 key: ValueKey(widget.userId),

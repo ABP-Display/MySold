@@ -5,6 +5,7 @@ import 'package:mysold/screens/settings/privacy_provider.dart';
 import 'package:mysold/services/shake_privacy_service.dart';
 import 'package:mysold/widgets/app_design.dart';
 import 'package:mysold/widgets/settings/settings_overview.dart';
+import 'display_preferences.dart';
 
 class AdvancedPreferencesPage extends StatefulWidget {
   const AdvancedPreferencesPage({super.key});
@@ -53,6 +54,68 @@ class _AdvancedPreferencesPageState extends State<AdvancedPreferencesPage> {
     ),
     body: Consumer<PrivacyProvider>(
       builder: (context, privacy, _) => AdvancedPreferencesContent(
+        displaySettings: Consumer<DisplayPreferences>(
+          builder: (context, display, _) => SettingsSection(
+            title: 'Affichage',
+            icon: Icons.text_fields,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final font in [true, false]) ...[
+                  Text(
+                    context.tr(
+                      font ? 'Taille de la police' : 'Taille de l’interface',
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    context.tr(
+                      DisplayPreferences.labels[font
+                          ? display.fontLevel
+                          : display.interfaceLevel],
+                    ),
+                  ),
+                  Semantics(
+                    identifier: font
+                        ? 'font-size-control'
+                        : 'interface-size-control',
+                    label: context.tr(
+                      font ? 'Taille de la police' : 'Taille de l’interface',
+                    ),
+                    child: Slider(
+                      key: ValueKey(
+                        font ? 'font-size-slider' : 'interface-size-slider',
+                      ),
+                      min: 0,
+                      max: 4,
+                      divisions: 4,
+                      value: (font ? display.fontLevel : display.interfaceLevel)
+                          .toDouble(),
+                      label: context.tr(
+                        DisplayPreferences.labels[font
+                            ? display.fontLevel
+                            : display.interfaceLevel],
+                      ),
+                      semanticFormatterCallback: (value) =>
+                          context.tr(DisplayPreferences.labels[value.round()]),
+                      onChanged: (value) async {
+                        try {
+                          await display.setLevel(value.round(), font: font);
+                        } catch (_) {
+                          if (context.mounted)
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text(context.tr('Erreur'))),
+                            );
+                        }
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+              ],
+            ),
+          ),
+        ),
         hideAmounts: privacy.hideAmounts,
         shakeEnabled: privacy.shakeEnabled,
         requestingMotion: _requestingMotion,

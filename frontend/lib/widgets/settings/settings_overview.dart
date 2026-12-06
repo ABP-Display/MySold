@@ -185,10 +185,12 @@ class SettingsOverview extends StatelessWidget {
 }
 
 class AdvancedPreferencesContent extends StatelessWidget {
+  final Widget? displaySettings;
   final bool hideAmounts, shakeEnabled, requestingMotion;
   final ValueChanged<bool>? onHideAmounts, onShake;
   const AdvancedPreferencesContent({
     super.key,
+    this.displaySettings,
     required this.hideAmounts,
     required this.shakeEnabled,
     required this.requestingMotion,
@@ -204,6 +206,10 @@ class AdvancedPreferencesContent extends StatelessWidget {
         dragStartBehavior: DragStartBehavior.down,
         padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
         children: [
+          if (displaySettings != null) ...[
+            displaySettings!,
+            const SizedBox(height: 20),
+          ],
           SettingsSection(
             title: 'Mode discret',
             icon: Icons.visibility_off_outlined,

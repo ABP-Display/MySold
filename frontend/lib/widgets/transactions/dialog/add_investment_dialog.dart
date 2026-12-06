@@ -1,5 +1,6 @@
 import 'package:mysold/widgets/app_select_field.dart';
 import 'transaction_choice_routes.dart';
+import 'account_balances.dart';
 import 'package:mysold/widgets/app_design.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -53,6 +54,7 @@ class _AddInvestmentDialogState extends State<AddInvestmentDialog> {
   String? _destinationInvestmentId;
 
   Map<String, String> _sourceAccounts = {};
+  Map<String, double> _balances = {};
   Map<String, String> _supportAccounts = {};
   Map<String, String> _investments = {};
   Map<String, String> _investmentHoldingAccounts = {};
@@ -130,6 +132,11 @@ class _AddInvestmentDialogState extends State<AddInvestmentDialog> {
     if (!mounted) return;
     setState(() {
       _sourceAccounts = manualAccounts;
+      _balances = {
+        for (final doc in accountsSnapshot.docs)
+          if (doc.data()['balance'] is num)
+            doc.id: (doc.data()['balance'] as num).toDouble(),
+      };
       _supportAccounts = supportAccounts;
       _investments = investissements;
       _investmentHoldingAccounts = investmentHoldingAccounts;
@@ -169,7 +176,16 @@ class _AddInvestmentDialogState extends State<AddInvestmentDialog> {
 
   List<AppSelectOption<String>> _buildSelectOptions(Map<String, String> data) {
     return data.entries
-        .map((e) => AppSelectOption(value: e.key, label: e.value))
+        .map(
+          (e) => AppSelectOption(
+            value: e.key,
+            label: e.value,
+            subtitleBuilder: (context) => Text(
+              accountBalanceLabel(context, _balances[e.key]) ?? '',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+        )
         .toList();
   }
 

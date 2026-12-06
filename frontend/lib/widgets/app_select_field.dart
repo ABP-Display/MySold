@@ -6,12 +6,14 @@ class AppSelectOption<T> {
   final T value;
   final String label;
   final String? subtitle;
+  final WidgetBuilder? subtitleBuilder;
   final IconData? icon;
   final Color? color;
   const AppSelectOption({
     required this.value,
     required this.label,
     this.subtitle,
+    this.subtitleBuilder,
     this.icon,
     this.color,
   });
@@ -104,16 +106,29 @@ class _AppSelectFieldState<T> extends FormFieldState<T> {
             ),
             suffixIcon: const Icon(Icons.unfold_more_rounded, size: 20),
           ),
-          child: Text(
-            selected?.label ?? field.hint ?? context.tr('Sélectionner'),
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 13,
-              color: selected == null
-                  ? Theme.of(context).colorScheme.onSurfaceVariant
-                  : null,
-            ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                selected?.label ?? field.hint ?? context.tr('Sélectionner'),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 13,
+                  color: selected == null
+                      ? Theme.of(context).colorScheme.onSurfaceVariant
+                      : null,
+                ),
+              ),
+              if (selected?.subtitleBuilder case final builder?) ...[
+                const SizedBox(height: 3),
+                Builder(builder: builder),
+              ] else if (selected?.subtitle case final subtitle?) ...[
+                const SizedBox(height: 3),
+                Text(subtitle, style: Theme.of(context).textTheme.bodySmall),
+              ],
+            ],
           ),
         ),
       ),
@@ -250,7 +265,9 @@ class _SelectListState<T> extends State<_SelectList<T>> {
                               fontWeight: FontWeight.w500,
                             ),
                           ),
-                          subtitle: option.subtitle == null
+                          subtitle: option.subtitleBuilder != null
+                              ? Builder(builder: option.subtitleBuilder!)
+                              : option.subtitle == null
                               ? null
                               : Text(
                                   option.subtitle!,

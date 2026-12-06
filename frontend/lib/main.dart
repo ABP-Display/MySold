@@ -2,6 +2,8 @@ import 'package:mysold/widgets/app_loading_screen.dart';
 import 'package:mysold/widgets/retained_page_view.dart';
 import 'package:mysold/widgets/web_scroll_scope.dart';
 import 'package:mysold/widgets/app_typography.dart';
+import 'package:mysold/widgets/display_scale.dart';
+import 'package:mysold/screens/settings/display_preferences.dart';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -54,6 +56,8 @@ void main() async {
 
   final privacyProvider = PrivacyProvider();
   await privacyProvider.load();
+  final displayPreferences = DisplayPreferences();
+  await displayPreferences.load();
 
   try {
     await LocalAuth.instance.initialize();
@@ -103,6 +107,7 @@ void main() async {
         ChangeNotifierProvider(create: (_) => languageProvider),
         ChangeNotifierProvider(create: (_) => themeProvider),
         ChangeNotifierProvider(create: (_) => privacyProvider),
+        ChangeNotifierProvider(create: (_) => displayPreferences),
         ChangeNotifierProvider(create: (_) => UserDataProvider()),
         Provider<AuthService>(create: (_) => AuthService()),
       ],
@@ -162,9 +167,16 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
           navigatorKey: _navigatorKey,
           child: child ?? const SizedBox.shrink(),
         );
-        return kIsWeb
-            ? WebScrollScope(child: AppTypography.readable(context, page))
-            : page;
+        final display = context.watch<DisplayPreferences>();
+        return DisplayScale(
+          interfaceFactor: display.interfaceFactor,
+          fontFactor: display.fontFactor,
+          child: Builder(
+            builder: (context) => kIsWeb
+                ? WebScrollScope(child: AppTypography.readable(context, page))
+                : page,
+          ),
+        );
       },
       title: 'MySold',
       debugShowCheckedModeBanner: false,

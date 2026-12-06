@@ -413,7 +413,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       tooltipRoundedRadius: ChartTooltipStyle.radius,
                       tooltipMargin: ChartTooltipStyle.gap,
                       fitInsideHorizontally: true,
-                      fitInsideVertically: true,
+                      fitInsideVertically: false,
                       maxContentWidth: 190,
                       getTooltipItems: (items) {
                         // The boundary point belongs to both lines. Only show it once.
@@ -502,6 +502,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     LineChartBarData(
                       spots: actualSpots,
                       isCurved: true,
+                      preventCurveOverShooting: true,
                       barWidth: 3.4,
                       color: actualColor,
                       dotData: FlDotData(show: false),
@@ -514,6 +515,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       LineChartBarData(
                         spots: projectedSpots,
                         isCurved: true,
+                        preventCurveOverShooting: true,
                         barWidth: 2.6,
                         color: projectedColor,
                         dotData: FlDotData(show: false),

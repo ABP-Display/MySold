@@ -100,16 +100,19 @@ void main() {
         [-200.0, -400.0, 30.0],
       ]) {
         final axis = WealthAxis.fromValues(values);
-        expect(axis.position(values.first).abs(), lessThanOrEqualTo(.501));
         expect(
-          values.every((value) => axis.position(value).abs() < axis.max),
+          values.every(
+            (value) =>
+                axis.position(value) >= axis.min &&
+                axis.position(value) <= axis.max,
+          ),
           isTrue,
         );
         final labels = {
-          for (var tick = -axis.halfSteps; tick <= axis.halfSteps; tick++)
+          for (var tick = 0; tick <= axis.ticks; tick++)
             axis.amountAt(tick.toDouble()).toStringAsFixed(axis.decimals),
         };
-        expect(labels.length, axis.halfSteps * 2 + 1);
+        expect(labels.length, axis.ticks + 1);
       }
     },
   );

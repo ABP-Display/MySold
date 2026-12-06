@@ -1,5 +1,6 @@
 import 'package:mysold/widgets/app_select_field.dart';
 import 'transaction_choice_routes.dart';
+import 'account_balances.dart';
 import 'package:mysold/widgets/app_design.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -60,6 +61,7 @@ class _AddTransferDialogState extends State<AddTransferDialog> {
   TransactionModel? get _oldTransaction => widget.existingTransfer;
 
   Map<String, String> _accounts = {};
+  Map<String, double> _balances = {};
   Map<String, String> _investments = {};
   Map<String, String> _investmentHoldingAccounts = {};
   Map<String, String> _investmentTypes = {};
@@ -145,9 +147,11 @@ class _AddTransferDialogState extends State<AddTransferDialog> {
           doc.id: doc.data()['holdingAccountId'].toString(),
     };
 
+    final balances = await loadAccountBalances();
     if (!mounted) return;
     setState(() {
       _accounts = comptes;
+      _balances = balances;
       _shared = {
         for (final a in shared)
           if (a.canWrite) a.selectionKey: a,
@@ -540,6 +544,17 @@ class _AddTransferDialogState extends State<AddTransferDialog> {
                           (e) => AppSelectOption(
                             value: e.key,
                             label: e.value,
+                            subtitleBuilder: (context) => Text(
+                              accountBalanceLabel(
+                                    context,
+                                    _shared[e.key]?.balanceCents != null
+                                        ? _shared[e.key]!.balanceCents! / 100
+                                        : _balances[e.key],
+                                    currency: _shared[e.key]?.currencyCode,
+                                  ) ??
+                                  '',
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
                             icon: _shared.containsKey(e.key)
                                 ? Icons.group_outlined
                                 : Icons.account_balance_wallet_outlined,
@@ -575,6 +590,17 @@ class _AddTransferDialogState extends State<AddTransferDialog> {
                         (e) => AppSelectOption(
                           value: e.key,
                           label: e.value,
+                          subtitleBuilder: (context) => Text(
+                            accountBalanceLabel(
+                                  context,
+                                  _shared[e.key]?.balanceCents != null
+                                      ? _shared[e.key]!.balanceCents! / 100
+                                      : _balances[e.key],
+                                  currency: _shared[e.key]?.currencyCode,
+                                ) ??
+                                '',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
                           icon: _shared.containsKey(e.key)
                               ? Icons.group_outlined
                               : Icons.account_balance_wallet_outlined,

@@ -15,6 +15,7 @@ import 'package:mysold/services/shared_accounts_service.dart';
 import 'package:mysold/l10n/app_localizations.dart';
 import 'package:mysold/providers/user_data_provider.dart';
 import 'transaction_choice_routes.dart';
+import 'account_balances.dart';
 
 /// --- DIALOG PRINCIPAL POUR CHOISIR LE TYPE ---
 Future<void> showAddOperationDialog(BuildContext context) async {
@@ -59,6 +60,7 @@ class _AddTransactionDialogState extends State<AddTransactionDialog> {
   String? _categorieId;
 
   Map<String, String> _comptes = {};
+  Map<String, double> _balances = {};
   Map<String, SharedOperationAccount> _sharedAccounts = {};
   SharedOperationAccount? get _shared => _sharedAccounts[_compteId];
   late final String _requestId = newDocumentId();
@@ -125,6 +127,7 @@ class _AddTransactionDialogState extends State<AddTransactionDialog> {
     };
 
     final shared = await sharedFuture ?? const <SharedOperationAccount>[];
+    final balances = await loadAccountBalances();
     if (!mounted || version != _loadVersion) return;
     setState(() {
       _sharedAccounts = {
@@ -138,6 +141,7 @@ class _AddTransactionDialogState extends State<AddTransactionDialog> {
           account.selectionKey: account.name,
       };
       _categories = categories;
+      _balances = balances;
       if (_comptes.containsKey(createdAccount)) _compteId = createdAccount;
       if (categories.containsKey(createdCategory))
         _categorieId = createdCategory;
@@ -370,6 +374,24 @@ class _AddTransactionDialogState extends State<AddTransactionDialog> {
                               .map(
                                 (e) => AppSelectOption(
                                   value: e.key,
+                                  subtitleBuilder: (context) => Text(
+                                    accountBalanceLabel(
+                                          context,
+                                          _sharedAccounts[e.key]
+                                                      ?.balanceCents !=
+                                                  null
+                                              ? _sharedAccounts[e.key]!
+                                                        .balanceCents! /
+                                                    100
+                                              : _balances[e.key],
+                                          currency: _sharedAccounts[e.key]
+                                              ?.currencyCode,
+                                        ) ??
+                                        '',
+                                    style: Theme.of(
+                                      context,
+                                    ).textTheme.bodySmall,
+                                  ),
                                   label: _sharedAccounts.containsKey(e.key)
                                       ? '${e.value} · ${context.tr('Partagé')}'
                                       : e.value,

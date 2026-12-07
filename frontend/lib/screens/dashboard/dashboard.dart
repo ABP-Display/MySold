@@ -776,7 +776,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             _money(data.incomeTotal / 12, currency, privacy),
           ),
           _statLine(
-            'Moyenne depenses',
+            'Moyenne dépenses',
             _money(data.expenseTotal / 12, currency, privacy),
           ),
           _statLine(
@@ -789,13 +789,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
           _statLine(
             'Meilleur mois',
-            hide || bestMonthIndex == null ? '-' : _monthLabels[bestMonthIndex],
+            hide || bestMonthIndex == null
+                ? '-'
+                : DateFormat.MMMM(
+                    Localizations.localeOf(context).toString(),
+                  ).format(DateTime(data.year, bestMonthIndex + 1)),
           ),
           _statLine(
-            'Mois le plus depensier',
+            'Mois le plus dépensier',
             hide || expenseMonthIndex == null
                 ? '-'
-                : _monthLabels[expenseMonthIndex],
+                : DateFormat.MMMM(
+                    Localizations.localeOf(context).toString(),
+                  ).format(DateTime(data.year, expenseMonthIndex + 1)),
           ),
         ],
       ),
@@ -1069,21 +1075,6 @@ class _ChartSeriesStyle {
     required this.values,
   });
 }
-
-const _monthLabels = [
-  'Jan',
-  'Fev',
-  'Mar',
-  'Avr',
-  'Mai',
-  'Juin',
-  'Juil',
-  'Aou',
-  'Sep',
-  'Oct',
-  'Nov',
-  'Dec',
-];
 
 class _AnnualDashboardData {
   final int year;

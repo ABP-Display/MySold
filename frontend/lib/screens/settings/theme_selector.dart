@@ -30,7 +30,11 @@ class ThemeSelector extends StatelessWidget {
         items: AppThemes.themes.keys.map((name) {
           return DropdownMenuItem(
             value: name,
-            child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+            child: Text(
+              context.tr(AppThemes.labelFor(name)),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
           );
         }).toList(),
         onChanged: (value) async {

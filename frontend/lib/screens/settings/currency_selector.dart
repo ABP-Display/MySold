@@ -34,7 +34,7 @@ class CurrencySelector extends StatelessWidget {
           return DropdownMenuItem(
             value: currency.code,
             child: Text(
-              currency.label,
+              currency.localizedLabel(context),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),

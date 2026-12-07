@@ -648,7 +648,10 @@ class _RegisterFlowState extends State<Register> {
             .map(
               (option) => DropdownMenuItem(
                 value: option.code,
-                child: Text(option.label, overflow: TextOverflow.ellipsis),
+                child: Text(
+                  option.localizedLabel(context),
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
             )
             .toList(),
@@ -681,7 +684,12 @@ class _RegisterFlowState extends State<Register> {
           prefixIcon: const Icon(Icons.palette_outlined, size: 19),
         ),
         items: AppThemes.themes.keys
-            .map((name) => DropdownMenuItem(value: name, child: Text(name)))
+            .map(
+              (name) => DropdownMenuItem(
+                value: name,
+                child: Text(context.tr(AppThemes.labelFor(name))),
+              ),
+            )
             .toList(),
         onChanged: (value) => setState(() => _theme = value ?? _theme),
       ),

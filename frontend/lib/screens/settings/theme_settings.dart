@@ -232,6 +232,7 @@ class AppThemes {
         labelTextStyle: WidgetStatePropertyAll(
           TextStyle(
             fontFamily: AppTypography.family,
+            fontFamilyFallback: AppTypography.fallback,
             fontSize: 11,
             fontWeight: FontWeight.w500,
             color: onSurface,
@@ -248,7 +249,12 @@ class AppThemes {
         style: FilledButton.styleFrom(
           minimumSize: const Size(44, 44),
           shape: buttonShape,
-          textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+          textStyle: const TextStyle(
+            fontFamily: AppTypography.family,
+            fontFamilyFallback: AppTypography.fallback,
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+          ),
         ),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
@@ -327,6 +333,14 @@ class AppThemes {
       ),
     );
   }
+
+  static String labelFor(String name) =>
+      const {
+        'Foret': 'Forêt',
+        'Ocean': 'Océan',
+        'Amethyste': 'Améthyste',
+      }[name] ??
+      name;
 
   static String normalizeThemeName(String? name) {
     if (name == null || name.trim().isEmpty) return defaultThemeName;

@@ -2,6 +2,7 @@ import 'package:mysold/data/document_store.dart';
 import 'package:mysold/data/local_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:mysold/l10n/app_localizations.dart';
 
 class CurrencyOption {
   final String code;
@@ -15,6 +16,8 @@ class CurrencyOption {
   });
 
   String get label => '$symbol $name ($code)';
+  String localizedLabel(BuildContext context) =>
+      '$symbol ${context.tr(name)} ($code)';
 }
 
 class CurrencyProvider extends ChangeNotifier {
@@ -33,7 +36,7 @@ class CurrencyProvider extends ChangeNotifier {
     CurrencyOption(code: 'XOF', symbol: 'CFA', name: 'Franc CFA'),
     CurrencyOption(code: 'CNY', symbol: '\u00A5', name: 'Yuan renminbi'),
     CurrencyOption(code: 'KRW', symbol: '\u20A9', name: 'Won'),
-    CurrencyOption(code: 'BRL', symbol: r'R$', name: 'Real bresilien'),
+    CurrencyOption(code: 'BRL', symbol: r'R$', name: 'Réal brésilien'),
     CurrencyOption(code: 'MXN', symbol: r'MX$', name: 'Peso mexicain'),
     CurrencyOption(code: 'INR', symbol: '\u20B9', name: 'Roupie indienne'),
   ];
@@ -117,12 +120,9 @@ class CurrencyProvider extends ChangeNotifier {
     if (uid == null) return;
 
     final option = optionForCode(currencyCode);
-    await DocumentStore.instance.collection('users').doc(uid).set(
-      {
-        'currency': option.symbol,
-        'currencyCode': option.code,
-      },
-      SetOptions(merge: true),
-    );
+    await DocumentStore.instance.collection('users').doc(uid).set({
+      'currency': option.symbol,
+      'currencyCode': option.code,
+    }, SetOptions(merge: true));
   }
 }

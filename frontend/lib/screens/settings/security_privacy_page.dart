@@ -1584,12 +1584,15 @@ class _ImportProgressPageState extends State<_ImportProgressPage> {
       final exists = existing.exists;
       var decision = _DuplicateDecision.replaceOne;
       final label = _documentLabel(importDoc);
-      final action = exists ? 'Mise a jour' : 'Creation';
+      final action = context.trParams(
+        exists ? 'Mise à jour : {item}' : 'Création : {item}',
+        {'item': label},
+      );
 
       _step(
         0.42 + (0.52 * ((i + 1) / documents.length)),
-        '$action de $label...',
-        log: '$action de $label',
+        '$action…',
+        log: action,
       );
 
       if (exists && importDoc.path != targetRoot) {
@@ -1652,17 +1655,17 @@ class _ImportProgressPageState extends State<_ImportProgressPage> {
             .toString();
     switch (collection) {
       case 'accounts':
-        return "du compte '$name'";
+        return context.trParams('Compte « {name} »', {'name': name});
       case 'categories':
-        return "de la categorie '$name'";
+        return context.trParams('Catégorie « {name} »', {'name': name});
       case 'investments':
-        return "de l investissement '$name'";
+        return context.trParams('Investissement « {name} »', {'name': name});
       case 'transactions':
-        return "de la transaction '$name'";
+        return context.trParams('Transaction « {name} »', {'name': name});
       case 'budgetAlerts':
-        return "de l alerte budgetaire '$name'";
+        return context.trParams('Alerte budgétaire « {name} »', {'name': name});
       default:
-        return "du document '$name'";
+        return context.trParams('Document « {name} »', {'name': name});
     }
   }
 
@@ -1774,7 +1777,7 @@ class _ImportProgressPageState extends State<_ImportProgressPage> {
                         const SizedBox(width: 10),
                         Expanded(
                           child: Text(
-                            _message,
+                            context.tr(_message),
                             style: Theme.of(context).textTheme.titleMedium
                                 ?.copyWith(fontWeight: FontWeight.w600),
                           ),
@@ -1789,7 +1792,7 @@ class _ImportProgressPageState extends State<_ImportProgressPage> {
                     Text(
                       _error == null
                           ? '${(_progress * 100).clamp(0, 100).toStringAsFixed(0)} %'
-                          : _error.toString(),
+                          : context.trError(_error!),
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                     if (_result != null) ...[

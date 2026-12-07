@@ -2,6 +2,7 @@ import 'report_strings.dart';
 import 'shared_strings.dart';
 import 'password_strings.dart';
 import 'backup_strings.dart';
+import 'interface_strings.dart';
 
 // Application-owned text only. Never translate user-entered names or notes.
 const featureStrings = <String, List<String>>{
@@ -9,6 +10,7 @@ const featureStrings = <String, List<String>>{
   ...sharedAccountStrings,
   ...passwordStrings,
   ...backupStrings,
+  ...interfaceStrings,
   'Affichage': ['Display', 'Pantalla', 'Anzeige', 'Visualizzazione', '表示'],
   'Taille de la police': [
     'Font size',
@@ -1122,11 +1124,12 @@ const featureStrings = <String, List<String>>{
   'Décembre': ['December', 'Diciembre', 'Dezember', 'Dicembre', '12月'],
 };
 
-String? featureText(String key, String language) {
+String? featureText(String key, String language, {bool templates = true}) {
   final column = const {'en': 0, 'es': 1, 'de': 2, 'it': 3, 'ja': 4}[language];
   if (column == null) return null;
   final direct = featureStrings[key];
   if (direct != null) return direct[column];
+  if (!templates) return null;
   for (final template in _templates[column]!) {
     final match = template.pattern.firstMatch(key);
     if (match != null)
@@ -1157,8 +1160,9 @@ class _FeatureTemplate {
     var offset = 0;
     for (final match in _placeholders.allMatches(key)) {
       pattern.write(RegExp.escape(key.substring(offset, match.start)));
-      pattern.write('(.+?)');
-      names.add(match.group(1)!);
+      final name = match.group(1)!;
+      pattern.write(name == 'count' || name == 'year' ? r'(\d+)' : '(.+?)');
+      names.add(name);
       offset = match.end;
     }
     pattern.write(RegExp.escape(key.substring(offset)));

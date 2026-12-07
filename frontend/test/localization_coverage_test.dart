@@ -6,8 +6,81 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:mysold/l10n/app_localizations.dart';
 import 'package:mysold/l10n/feature_strings.dart';
 import 'package:mysold/widgets/app_page_tab_menu.dart';
+import 'package:mysold/widgets/settings/settings_overview.dart';
+import 'package:mysold/screens/settings/theme_settings.dart';
 
 void main() {
+  test('Every theme keeps Japanese fallback fonts on filled buttons', () {
+    for (final theme in AppThemes.themes.values) {
+      expect(
+        theme.filledButtonTheme.style!.textStyle!
+            .resolve({})!
+            .fontFamilyFallback,
+        contains('NotoSansJP'),
+      );
+    }
+  });
+  testWidgets('Indirect settings labels and errors follow all six locales', (
+    tester,
+  ) async {
+    for (final locale in AppLocalizations.supportedLocales) {
+      final strings = AppLocalizations(locale);
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: locale,
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          home: Scaffold(
+            body: ListView(
+              children: [
+                SettingsActionTile(
+                  action: SettingsAction(
+                    title: 'Mettre à jour l’application',
+                    subtitle: 'Rechercher une nouvelle version de MySold',
+                    icon: Icons.system_update,
+                    onTap: () {},
+                  ),
+                ),
+                Builder(
+                  builder: (context) => Text(
+                    context.trError(
+                      const FormatException('En-tête CSV invalide.'),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      for (final key in [
+        'Mettre à jour l’application',
+        'Rechercher une nouvelle version de MySold',
+        'En-tête CSV invalide.',
+      ]) {
+        expect(find.text(strings.t(key)), findsOneWidget);
+      }
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  test('Import labels preserve user names in every locale', () {
+    const name = 'Compte personnel MySold – 東京';
+    for (final locale in AppLocalizations.supportedLocales) {
+      final strings = AppLocalizations(locale);
+      final item = strings.t('Compte « {name} »').replaceAll('{name}', name);
+      final action = strings.t('Création : {item}').replaceAll('{item}', item);
+      expect(action, contains(name));
+      expect(action, isNot(contains('{')));
+      expect(strings.t(name), name);
+    }
+  });
   testWidgets(
     'Retained menu follows language changes without recreating its inputs',
     (tester) async {
@@ -72,6 +145,16 @@ void main() {
     expect(ja.t('Projection sur 12 mois'), '12か月の予測');
     expect(ja.t('Mon compte personnel'), 'Mon compte personnel');
     expect(ja.t('Évolution annuelle'), '年間推移');
+    expect(ja.t('Mois le plus dépensier'), '支出が最も多い月');
+    expect(
+      ja.t('Mois de mon compte personnel'),
+      'Mois de mon compte personnel',
+    );
+    expect(featureText('Année personnelle', 'en'), isNull);
+    expect(
+      const AppLocalizations(Locale('en')).t('Mois le plus depensier'),
+      'Highest spending month',
+    );
   });
   test('Catalog variables are preserved in every language', () {
     Set<String> variables(String value) => RegExp(
@@ -113,6 +196,12 @@ void main() {
     final literal = RegExp(
       r'''(?:\.tr|_t|trParams)\(\s*(['"])((?:\\.|(?!\1).)*?)\1''',
     );
+    final indirect = RegExp(
+      r'''(?:\b(?:title|subtitle|label|helperText|searchLabel|message)\s*:|\b(?:_statLine|_sectionTitle|_showUpdateMessage|_confirm|_result|cell)\(\s*)\s*(['"])((?:\\.|(?!\1).)*?)\1''',
+    );
+    final conditional = RegExp(
+      r'''(?:\?|:|=>)\s*(['"])((?:\\.|(?!\1).)*?)\1''',
+    );
     for (final file
         in Directory('lib')
             .listSync(recursive: true)
@@ -120,7 +209,11 @@ void main() {
             .where(
               (f) => f.path.endsWith('.dart') && !f.path.contains('l10n'),
             )) {
-      for (final match in literal.allMatches(file.readAsStringSync())) {
+      final source = file.readAsStringSync();
+      for (final match in [
+        ...literal.allMatches(source),
+        ...indirect.allMatches(source),
+      ]) {
         final key = match
             .group(2)!
             .replaceAll(r"\'", "'")
@@ -128,7 +221,29 @@ void main() {
             .replaceAll(r'\n', '\n');
         if (!key.contains(r'$')) observed.add(key);
       }
+      // Include conditional .tr(condition ? ... : ...) branches and switch values.
+      for (final call in RegExp(
+        r'(?:\.tr|_t|trParams)\(\s*([^;]*?)\)',
+      ).allMatches(source)) {
+        for (final match in conditional.allMatches(call.group(1)!)) {
+          if (!match.group(2)!.contains(r'$')) observed.add(match.group(2)!);
+        }
+      }
+      // Onboarding headings and descriptions are translated by their renderer.
+      if (file.path.endsWith('register_page.dart')) {
+        for (final array in RegExp(
+          r'final (?:titles|descriptions) = \[([\s\S]*?)\];',
+        ).allMatches(source)) {
+          for (final match in RegExp(
+            r'''(['"])((?:\\.|(?!\1).)*?)\1''',
+          ).allMatches(array.group(1)!))
+            observed.add(match.group(2)!);
+        }
+      }
     }
+    observed.removeWhere(
+      (key) => key.trim().isEmpty || key == 'MySold' || key == 'MySold.',
+    );
     final gaps = <String, List<String>>{};
     for (final code in ['en', 'es', 'de', 'it', 'ja']) {
       final strings = AppLocalizations(Locale(code));

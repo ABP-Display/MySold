@@ -40,7 +40,7 @@ class _ProfilePageState extends State<ProfilePage> {
   Future<_ProfileUser> _getUser() async {
     final uid = LocalAuth.instance.currentUser?.uid;
     if (uid == null) {
-      return const _ProfileUser(firstName: 'Inconnu', lastName: '', email: '');
+      return const _ProfileUser(firstName: '', lastName: '', email: '');
     }
 
     final snapshot = await DocumentStore.instance
@@ -51,8 +51,8 @@ class _ProfilePageState extends State<ProfilePage> {
     final authUser = LocalAuth.instance.currentUser;
 
     return _ProfileUser(
-      firstName: (data?['firstName'] ?? 'Prenom').toString(),
-      lastName: (data?['lastName'] ?? 'Nom').toString(),
+      firstName: (data?['firstName'] ?? '').toString(),
+      lastName: (data?['lastName'] ?? '').toString(),
       email: authUser?.email ?? '',
     );
   }
@@ -134,6 +134,7 @@ class _ProfilePageState extends State<ProfilePage> {
     bool isLoading,
   ) {
     final colorScheme = Theme.of(context).colorScheme;
+    final fullName = '${user?.firstName ?? ''} ${user?.lastName ?? ''}'.trim();
     final initials = user == null
         ? '..'
         : '${user.firstName.isNotEmpty ? user.firstName[0] : ''}${user.lastName.isNotEmpty ? user.lastName[0] : ''}'
@@ -174,9 +175,10 @@ class _ProfilePageState extends State<ProfilePage> {
               children: [
                 Text(
                   isLoading
-                      ? 'Chargement'
-                      : '${user?.firstName ?? ''} ${user?.lastName ?? ''}'
-                            .trim(),
+                      ? context.tr('Chargement')
+                      : fullName.isEmpty
+                      ? context.tr('Inconnu')
+                      : fullName,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.headlineSmall?.copyWith(
@@ -187,7 +189,7 @@ class _ProfilePageState extends State<ProfilePage> {
                 Text(
                   user?.email.isNotEmpty == true
                       ? user!.email
-                      : 'Espace personnel MySold',
+                      : context.tr('Espace personnel MySold'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(

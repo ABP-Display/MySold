@@ -399,7 +399,7 @@ class _ExportReportLoadingPageState extends State<ExportReportLoadingPage> {
                   Text(
                     _error == null
                         ? '${(_progress * 100).clamp(0, 100).toStringAsFixed(0)} %'
-                        : _error.toString().replaceFirst('Exception: ', ''),
+                        : context.trError(_error!),
                     textAlign: TextAlign.center,
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: colorScheme.onSurface.withOpacity(0.64),

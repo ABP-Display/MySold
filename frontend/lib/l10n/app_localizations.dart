@@ -89,7 +89,7 @@ class AppLocalizations {
 
   String t(String key) {
     final languageCode = locale.languageCode;
-    final feature = featureText(key, languageCode);
+    final feature = featureText(key, languageCode, templates: false);
     if (feature != null) return feature;
     final completed = completedStrings[languageCode]?[key];
     if (completed != null) return completed;
@@ -119,6 +119,7 @@ class AppLocalizations {
     return _translations[languageCode]?[key] ??
         _translations[languageCode]?[legacyKey] ??
         _normalized[languageCode]?[_canonical(key)] ??
+        featureText(key, languageCode) ??
         _translationComplements['fr']?[key] ??
         key;
   }
@@ -132,6 +133,12 @@ class AppLocalizations {
 }
 
 extension AppTranslate on BuildContext {
+  String trError(Object error) => tr(switch (error) {
+    FormatException(:final message) => message,
+    StateError(:final message) => message,
+    _ => error.toString().replaceFirst('Exception: ', ''),
+  });
+
   String trParams(String key, Map<String, Object?> values) =>
       tr(key).replaceAllMapped(
         RegExp(r'\{(\w+)\}'),

@@ -28,6 +28,8 @@ import 'package:mysold/screens/settings/privacy_provider.dart';
 import 'package:mysold/screens/settings/theme_provider.dart';
 import 'package:mysold/services/auth_service.dart';
 import 'package:mysold/login_page.dart';
+import 'package:mysold/register_page.dart';
+import 'package:mysold/data/auth_draft.dart';
 import 'package:mysold/widgets/icon_loader.dart';
 import 'package:mysold/widgets/pwa_update_prompt.dart';
 import 'package:mysold/widgets/app_workspace.dart';
@@ -198,15 +200,49 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
           }
 
           return snapshot.data == null
-              ? const LoginPage()
+              ? (AuthDraft.read('route')['page'] == 'register'
+                    ? const Register()
+                    : const LoginPage())
+              : snapshot.data!.registrationPending
+              ? const Register()
               : UserPreferencesLoader(
                   user: snapshot.data!,
-                  child: const EnterPinPage(),
+                  child: const AccountEntry(),
                 );
         },
       ),
     );
   }
+}
+
+class AccountEntry extends StatefulWidget {
+  const AccountEntry({super.key});
+  @override
+  State<AccountEntry> createState() => _AccountEntryState();
+}
+
+class _AccountEntryState extends State<AccountEntry> {
+  late final _profile = DocumentStore.instance
+      .doc('users/${LocalAuth.instance.currentUser!.uid}')
+      .get();
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder(
+    future: _profile,
+    builder: (context, snapshot) {
+      if (snapshot.connectionState != ConnectionState.done)
+        return const AppLoadingScreen();
+      final uid = LocalAuth.instance.currentUser?.uid;
+      final unlocked = AuthDraft.read('unlocked')['uid'] == uid;
+      final policy = PinLockPolicy(
+        snapshot.data?.data()?['reconnectionFrequency'],
+        0,
+      );
+      return !snapshot.hasError && unlocked && policy.frequency == 'never'
+          ? const HomeScreen()
+          : const EnterPinPage();
+    },
+  );
 }
 
 class UserPreferencesLoader extends StatefulWidget {

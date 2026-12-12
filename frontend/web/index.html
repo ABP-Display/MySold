@@ -18,7 +18,7 @@
 
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="theme-color" content="#000000">
   <meta name="description" content="MySold - Gestion de budget et patrimoine auto-hébergée.">
   <meta name="robots" content="noindex, follow">
@@ -35,20 +35,24 @@
   <title>MySold · Application de gestion de budget</title>
   <link rel="manifest" href="manifest.json">
   <style>
-    html, body { margin: 0; background: #000; }
-    #mysold-startup { position: fixed; inset: 0; z-index: 2147483647; background: #000;
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: var(--mysold-startup-background, #000); }
+    #mysold-startup { position: fixed; inset: 0; z-index: 2147483647; background: var(--mysold-startup-background, #000);
       display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 24px; }
-    #mysold-startup img { width: 112px; height: 112px; object-fit: contain; }
-    .mysold-loader { width: 26px; height: 26px; border: 3px solid #262626; border-top-color: #b2cfa6;
+    .mysold-startup-logo { width: 128px; height: 128px; padding: 12px; box-sizing: border-box;
+      background: #000; border: 1px solid #ffffff29; border-radius: 20px; }
+    #mysold-startup img { width: 100%; height: 100%; object-fit: contain; border-radius: 12px; }
+    .mysold-loader { width: 26px; height: 26px; border: 3px solid var(--mysold-startup-track, #4b556361); border-top-color: var(--mysold-startup-primary, #e5e7eb);
       border-radius: 50%; animation: mysold-spin 1s linear infinite; }
     @keyframes mysold-spin { to { transform: rotate(360deg); } }
     @media (prefers-reduced-motion: reduce) { .mysold-loader { animation: none; } }
+    @media (max-height: 300px) { .mysold-startup-logo { width: 80px; height: 80px; padding: 8px; } }
   </style>
+  <script src="startup_theme.js"></script>
 </head>
 <body>
   <noscript><style>#mysold-startup{display:none}</style><main style="max-width:720px;margin:40px auto;padding:20px;color:#ededed;font-family:system-ui,sans-serif"><h1>MySold</h1><p>Activez JavaScript pour accéder à votre application de gestion de budget.</p><p><a style="color:#9acfff" href="/presentation">Découvrir MySold</a> · <a style="color:#9acfff" href="/confidentialite/">Confidentialité</a> · <a style="color:#9acfff" href="/conditions/">Conditions d’utilisation</a></p></main></noscript>
   <div id="mysold-startup" role="status" aria-label="MySold">
-    <img src="assets/assets/icons/logo.png" alt="MySold" width="112" height="112">
+    <div class="mysold-startup-logo"><img src="assets/assets/icons/logo.png" alt="MySold" width="112" height="112"></div>
     <span class="mysold-loader" aria-hidden="true"></span>
   </div>
   <script src="privacy_gesture.js"></script>

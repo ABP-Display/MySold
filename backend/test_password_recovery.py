@@ -34,6 +34,8 @@ class RecoveryTests(unittest.TestCase):
             'profile': {'pin': hashlib.sha256(b'123456').hexdigest(), 'phone': '+33 6 12 34 56 78'}})
         self.assertEqual(registered.status_code, 200, registered.json)
         self.uid = registered.json['user']['uid']
+        with connect() as db:
+            db.execute('UPDATE users SET registration_complete=true WHERE id=%s', (self.uid,))
         self.guest = app.test_client()
         self.counter = int(time.time()) // 30
 
@@ -47,6 +49,7 @@ class RecoveryTests(unittest.TestCase):
             enabled = self.post('mfa/enable', {'password': PASSWORD,
                 'code': totp.code_at(self.secret, self.counter)})
         self.assertEqual(enabled.status_code, 200, enabled.json)
+        self.codes = enabled.json['recovery_codes']
 
     def start(self, email=EMAIL):
         response = self.post('recovery/start', {'email': email}, self.guest)
@@ -89,6 +92,53 @@ class RecoveryTests(unittest.TestCase):
         with connect() as db:
             self.assertEqual(db.execute('SELECT count(*) AS n FROM password_challenges WHERE user_id=%s',
                 (self.uid,)).fetchone()['n'], 0)
+
+    def test_same_field_accepts_backup_after_invalid_totp_and_consumes_it_once(self):
+        self.enroll()
+        factor = self.verify_pin(self.start())
+        denied = self.post('recovery/totp', {'challenge': factor, 'code': 'wrong'}, self.guest)
+        self.assertEqual((denied.status_code, denied.json['code']), (401, 'invalid-mfa'))
+        code = '  ' + self.codes[0].lower().replace('-', ' ') + '  '
+        accepted = self.post('recovery/totp', {'challenge': factor, 'code': code}, self.guest)
+        self.assertEqual(accepted.status_code, 200, accepted.json)
+        self.assertNotIn('Set-Cookie', accepted.headers)
+        self.assertIsNone(self.guest.get('/api/auth/session').json['user'])
+        self.assertEqual(self.post('recovery/totp', {'challenge': factor, 'code': self.codes[1]}, self.guest).status_code, 401)
+        with connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) AS n FROM mfa_recovery WHERE user_id=%s',
+                (self.uid,)).fetchone()['n'], 9)
+            self.assertEqual(db.execute('SELECT last_counter FROM mfa WHERE user_id=%s',
+                (self.uid,)).fetchone()['last_counter'], self.counter)
+        self.assertEqual(self.complete(accepted.json['challenge']).status_code, 200)
+        login = self.post('login', {'email': EMAIL, 'password': NEW_PASSWORD}, self.guest)
+        challenge = login.json['challenge']
+        self.assertEqual(self.post('mfa/verify', {'challenge': challenge, 'code': self.codes[0]}, self.guest).status_code, 401)
+        self.assertEqual(self.post('mfa/verify', {'challenge': challenge, 'code': self.codes[1]}, self.guest).status_code, 200)
+
+    def test_backup_consumed_at_login_is_rejected_during_password_recovery(self):
+        self.enroll()
+        login = self.post('login', {'email': EMAIL, 'password': PASSWORD}, self.guest)
+        self.assertEqual(self.post('mfa/verify', {'challenge': login.json['challenge'],
+            'code': self.codes[0]}, self.guest).status_code, 200)
+        factor = self.verify_pin(self.start())
+        replay = self.post('recovery/totp', {'challenge': factor, 'code': self.codes[0]}, self.guest)
+        self.assertEqual((replay.status_code, replay.json['code']), (401, 'invalid-mfa'))
+        with patch('totp.time.time', return_value=(self.counter + 1) * 30):
+            valid = self.post('recovery/totp', {'challenge': factor,
+                'code': totp.code_at(self.secret, self.counter + 1)}, self.guest)
+        self.assertEqual(valid.status_code, 200, valid.json)
+
+    def test_concurrent_recovery_backup_redemption_succeeds_once(self):
+        self.enroll()
+        challenges = [self.verify_pin(self.start()) for _ in range(2)]
+        def verify(challenge):
+            return self.post('recovery/totp', {'challenge': challenge,
+                'code': self.codes[0]}, app.test_client()).status_code
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertEqual(sorted(pool.map(verify, challenges)), [200, 401])
+        with connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) AS n FROM mfa_recovery WHERE user_id=%s',
+                (self.uid,)).fetchone()['n'], 9)
 
     def test_unknown_and_missing_totp_have_same_public_responses(self):
         unknown, known = self.start('unknown@example.test'), self.start()

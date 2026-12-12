@@ -1,6 +1,9 @@
+import 'package:mysold/widgets/auth_text_field.dart';
 // Browser-only API imports: flutter test --platform chrome.
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:mysold/data/auth_draft.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mysold/data/api_client.dart';
 import 'package:mysold/widgets/auth_layout.dart';
@@ -13,6 +16,9 @@ const uri =
 final recoveryCodes = List.generate(10, (i) => 'ABCDE-12345-ABCDE-1234$i');
 
 void main() {
+  setUp(() => debugNativeAuthInputs = false);
+  tearDown(() => debugNativeAuthInputs = null);
+  setUp(AuthDraft.clearAll);
   Future<void> open(
     WidgetTester tester, {
     required MfaRequest request,
@@ -20,6 +26,10 @@ void main() {
     double scale = 1,
     VoidCallback? onEnabled,
     Future<void> Function()? onFinished,
+    String? draftKey,
+    bool requiredEnrollment = false,
+    String password = 'MySold-Test-123!',
+    VoidCallback? onReset,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -37,7 +47,11 @@ void main() {
           formBuilder: (context, compact) => Padding(
             padding: const EdgeInsets.all(22),
             child: MfaEnrollment(
-              password: 'MySold-Test-123!',
+              draftKey: draftKey,
+              requiredEnrollment: requiredEnrollment,
+              password: password,
+              onBack: requiredEnrollment ? null : () {},
+              onReset: onReset,
               request: request,
               onEnabled: onEnabled ?? () {},
               onFinished: onFinished ?? () async {},
@@ -55,6 +69,121 @@ void main() {
     await tester.tap(finder);
     await tester.pumpAndSettle();
   }
+
+  testWidgets(
+    'Mandatory enrollment restores the key and typed code, and its icon copies the key',
+    (tester) async {
+      var setups = 0;
+      String? copied;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData')
+            copied = (call.arguments as Map)['text'] as String;
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      Future<Map<String, dynamic>> request(
+        String path, [
+        Map<String, dynamic>? body,
+      ]) async {
+        if (path == 'auth/mfa') return {'enabled': false};
+        setups++;
+        return {'secret': secret, 'uri': uri};
+      }
+
+      await open(
+        tester,
+        request: request,
+        draftKey: 'pending-account',
+        requiredEnrollment: true,
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('enrollment-mfa-code')),
+        '123',
+      );
+      await tester.pumpWidget(const SizedBox());
+      await open(
+        tester,
+        request: request,
+        draftKey: 'pending-account',
+        requiredEnrollment: true,
+      );
+      expect(setups, 1);
+      expect(find.text(secret), findsOneWidget);
+      expect(find.text('123'), findsOneWidget);
+      expect(find.text('Passer'), findsNothing);
+      await tester.ensureVisible(find.byTooltip('Copier la clé'));
+      await tester.tap(find.byTooltip('Copier la clé'));
+      await tester.pumpAndSettle();
+      expect(copied, secret);
+      expect(find.text('Clé copiée'), findsOneWidget);
+      expect(find.byKey(const ValueKey('mfa-secret-field')), findsOneWidget);
+      expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'Backgrounding preserves the fallback password, key and partial code without another setup',
+    (tester) async {
+      var setups = 0;
+      Future<Map<String, dynamic>> request(
+        String path, [
+        Map<String, dynamic>? body,
+      ]) async {
+        if (path == 'auth/mfa') return {'enabled': false};
+        setups++;
+        return {'secret': secret, 'uri': uri};
+      }
+
+      await open(
+        tester,
+        request: request,
+        draftKey: 'fallback-account',
+        requiredEnrollment: true,
+        password: '',
+      );
+      await tester.enterText(
+        find.byType(TextFormField),
+        'Example-password-123!',
+      );
+      await tap(tester, 'Réessayer');
+      await tester.enterText(
+        find.byKey(const ValueKey('enrollment-mfa-code')),
+        '123',
+      );
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      expect(AuthDraft.read('mfa')['code'], '123');
+      expect(AuthDraft.read('mfa')['password'], 'Example-password-123!');
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpWidget(const SizedBox());
+      await open(
+        tester,
+        request: request,
+        draftKey: 'fallback-account',
+        requiredEnrollment: true,
+        password: '',
+      );
+      expect(setups, 1);
+      expect(find.text(secret), findsOneWidget);
+      expect(find.text('123'), findsOneWidget);
+      expect(
+        tester
+            .widget<TextFormField>(
+              find.widgetWithText(TextFormField, 'Mot de passe'),
+            )
+            .controller!
+            .text,
+        'Example-password-123!',
+      );
+    },
+  );
 
   for (final (size, scale) in [
     (const Size(320, 400), 2.0),
@@ -101,7 +230,7 @@ void main() {
         findsOneWidget,
       );
       expect(find.text(secret), findsNothing);
-      expect(find.text('Passer pour le moment'), findsNothing);
+      expect(find.text('Passer'), findsNothing);
       expect(
         tester
             .widget<FilledButton>(
@@ -116,6 +245,130 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets(
+    'Returning from recovery codes warns, can be cancelled and reconfigures MFA',
+    (tester) async {
+      var resets = 0, resetNotifications = 0, activations = 0;
+      const newSecret = 'KRUGS4ZANFZSAYJAORSXG5A';
+      final newCodes = recoveryCodes.map((code) => 'NEW-$code').toList();
+      await open(
+        tester,
+        onReset: () => resetNotifications++,
+        request: (path, [body]) async {
+          if (path.endsWith('/setup')) return {'secret': secret, 'uri': uri};
+          if (path == 'auth/registration/mfa/restart') {
+            resets++;
+            expect(body!['password'], 'MySold-Test-123!');
+            return {
+              'secret': newSecret,
+              'uri': uri.replaceAll(secret, newSecret),
+            };
+          }
+          activations++;
+          return {
+            'ok': true,
+            'recovery_codes': activations == 1 ? recoveryCodes : newCodes,
+          };
+        },
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('enrollment-mfa-code')),
+        '123456',
+      );
+      await tap(tester, 'Activer la 2FA');
+      Future<void> back() async {
+        final finder = find.byTooltip('Retour');
+        await tester.ensureVisible(finder);
+        await tester.tap(finder);
+        await tester.pumpAndSettle();
+      }
+
+      await back();
+      expect(
+        find.textContaining('codes de secours seront invalidés'),
+        findsOneWidget,
+      );
+      await tap(tester, 'Annuler');
+      expect(resets, 0);
+      expect(find.byKey(const ValueKey('mfa-recovery-codes')), findsOneWidget);
+      await back();
+      await tap(tester, 'Reconfigurer l’A2F');
+      expect(resets, 1);
+      expect(resetNotifications, 1);
+      expect(find.text(newSecret), findsOneWidget);
+      expect(find.byKey(const ValueKey('mfa-recovery-codes')), findsNothing);
+      await tester.enterText(
+        find.byKey(const ValueKey('enrollment-mfa-code')),
+        '654321',
+      );
+      await tap(tester, 'Activer la 2FA');
+      expect(
+        tester
+            .widget<SelectableText>(
+              find.byKey(const ValueKey('mfa-recovery-codes')),
+            )
+            .data,
+        newCodes.join('\n'),
+      );
+      expect(
+        tester.widget<CheckboxListTile>(find.byType(CheckboxListTile)).value,
+        false,
+      );
+    },
+  );
+
+  testWidgets(
+    'A lost reset response blocks completion and can be retried after reload',
+    (tester) async {
+      var resets = 0, finished = 0;
+      Future<Map<String, dynamic>> request(
+        String path, [
+        Map<String, dynamic>? body,
+      ]) async {
+        if (path == 'auth/mfa') return {'enabled': false};
+        if (path.endsWith('/setup')) return {'secret': secret, 'uri': uri};
+        if (path == 'auth/registration/mfa/restart') {
+          resets++;
+          if (resets == 1) throw Exception('response lost');
+          return {'secret': secret, 'uri': uri};
+        }
+        return {'ok': true, 'recovery_codes': recoveryCodes};
+      }
+
+      Future<void> mount() => open(
+        tester,
+        request: request,
+        draftKey: 'pending-reset',
+        onReset: () {},
+        onFinished: () async {
+          finished++;
+        },
+      );
+      await mount();
+      await tester.enterText(
+        find.byKey(const ValueKey('enrollment-mfa-code')),
+        '123456',
+      );
+      await tap(tester, 'Activer la 2FA');
+      await tester.ensureVisible(find.byTooltip('Retour'));
+      await tester.tap(find.byTooltip('Retour'));
+      await tester.pumpAndSettle();
+      await tap(tester, 'Reconfigurer l’A2F');
+      expect(AuthDraft.read('mfa')['resetUncertain'], true);
+      expect(find.byKey(const ValueKey('mfa-recovery-codes')), findsNothing);
+      expect(finished, 0);
+      await tester.pumpWidget(const SizedBox());
+      await mount();
+      expect(find.text('Accéder à mon espace'), findsNothing);
+      await tap(tester, 'Réessayer');
+      await tap(tester, 'Reconfigurer l’A2F');
+      expect(resets, 2);
+      expect(AuthDraft.read('mfa')['resetUncertain'], false);
+      expect(find.byKey(const ValueKey('mfa-qr')), findsOneWidget);
+      expect(finished, 0);
+    },
+  );
 
   testWidgets('An incorrect or incomplete code never enables MFA', (
     tester,
@@ -145,7 +398,7 @@ void main() {
     expect(attempts, 1);
     expect(enabled, false);
     expect(find.text('Code incorrect.'), findsOneWidget);
-    await tap(tester, 'Passer pour le moment');
+    await tap(tester, 'Passer');
     expect(finished, true);
   });
 
@@ -161,7 +414,7 @@ void main() {
       request: (_, [body]) async => throw Exception('offline'),
     );
     expect(find.text('Réessayer'), findsOneWidget);
-    await tap(tester, 'Passer pour le moment');
+    await tap(tester, 'Passer');
     expect(finished, true);
     expect(tester.takeException(), isNull);
   });
@@ -191,8 +444,8 @@ void main() {
       ),
     );
     await tester.pump();
-    await tester.ensureVisible(find.text('Passer pour le moment'));
-    await tester.tap(find.text('Passer pour le moment'));
+    await tester.ensureVisible(find.text('Passer'));
+    await tester.tap(find.text('Passer'));
     await tester.pump();
     expect(finished, true);
     await tester.pumpWidget(const SizedBox());
@@ -223,9 +476,7 @@ void main() {
     expect(enabled, false);
     expect(
       tester
-          .widget<OutlinedButton>(
-            find.widgetWithText(OutlinedButton, 'Passer pour le moment'),
-          )
+          .widget<TextButton>(find.widgetWithText(TextButton, 'Passer'))
           .onPressed,
       isNull,
     );
@@ -236,6 +487,6 @@ void main() {
       find.text('La double authentification est activée.'),
       findsOneWidget,
     );
-    expect(find.text('Passer pour le moment'), findsNothing);
+    expect(find.text('Passer'), findsNothing);
   });
 }

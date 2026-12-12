@@ -2,8 +2,9 @@ import 'package:mysold/widgets/credential_autofill.dart';
 import 'package:mysold/widgets/app_design.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
-import 'package:flutter/services.dart';
+import 'package:mysold/services/text_clipboard.dart';
 import 'package:mysold/widgets/totp_qr_code.dart';
+import 'package:mysold/widgets/auth_text_field.dart';
 import 'package:mysold/data/api_client.dart';
 import 'package:mysold/l10n/app_localizations.dart';
 import 'package:mysold/data/local_auth.dart';
@@ -73,6 +74,7 @@ class _MfaSettingsPageState extends State<MfaSettingsPage> {
   Future<void> _setup() => _run(() async {
     final data = await ApiClient.instance.request('auth/mfa/setup', {
       'password': _password.text,
+      'restart': true,
     });
     if (mounted)
       setState(() {
@@ -240,7 +242,7 @@ class _MfaSettingsPageState extends State<MfaSettingsPage> {
                     style: const TextStyle(height: 1.6),
                   ),
                   const SizedBox(height: 18),
-                  SelectableText(
+                  authSelectableText(
                     _codes!.join('\n'),
                     style: const TextStyle(
                       fontFamily: 'monospace',
@@ -249,9 +251,7 @@ class _MfaSettingsPageState extends State<MfaSettingsPage> {
                   ),
                   const SizedBox(height: 16),
                   OutlinedButton.icon(
-                    onPressed: () => Clipboard.setData(
-                      ClipboardData(text: _codes!.join('\n')),
-                    ),
+                    onPressed: () => copyAppText(_codes!.join('\n')),
                     icon: const Icon(Icons.copy),
                     label: Text(context.tr('Copier les codes')),
                   ),
@@ -271,13 +271,45 @@ class _MfaSettingsPageState extends State<MfaSettingsPage> {
                     const SizedBox(height: 18),
                     TotpQrCode(uri: _uri!),
                     const SizedBox(height: 18),
-                    SelectableText(
-                      _secret!,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        fontFamily: 'monospace',
-                        height: 1.6,
-                      ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: authSelectableText(
+                            _secret!,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontFamily: 'monospace',
+                              height: 1.6,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: context.tr('Copier la clé'),
+                          icon: const Icon(Icons.copy_outlined),
+                          onPressed: () async {
+                            try {
+                              await copyAppText(_secret!);
+                              if (!mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(context.tr('Clé copiée')),
+                                ),
+                              );
+                            } catch (_) {
+                              if (!mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    context.tr(
+                                      'La copie a échoué. Sélectionnez le texte pour le copier manuellement.',
+                                    ),
+                                  ),
+                                ),
+                              );
+                            }
+                          },
+                        ),
+                      ],
                     ),
                     const SizedBox(height: 16),
                     Text(
@@ -293,7 +325,7 @@ class _MfaSettingsPageState extends State<MfaSettingsPage> {
                     name: 'password',
                     autocomplete: 'current-password',
                     obscure: true,
-                    child: TextField(
+                    child: authTextFormField(
                       controller: _password,
                       enabled: !_busy,
                       obscureText: true,
@@ -308,7 +340,7 @@ class _MfaSettingsPageState extends State<MfaSettingsPage> {
                   ),
                   if (_enabled || _secret != null) ...[
                     const SizedBox(height: 18),
-                    TextField(
+                    authTextFormField(
                       controller: _code,
                       enabled: !_busy,
                       autocorrect: false,
@@ -351,7 +383,7 @@ class _MfaSettingsPageState extends State<MfaSettingsPage> {
                               _uri = null;
                               _code.clear();
                             }),
-                      child: Text(context.tr('Recommencer la configuration')),
+                      child: Text(context.tr('Retour')),
                     ),
                   if (_enabled) ...[
                     OutlinedButton(

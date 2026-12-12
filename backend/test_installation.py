@@ -157,6 +157,11 @@ class InstallationTests(unittest.TestCase):
             'email': 'installation@example.test', 'password': password,
             'profile': {'firstName': 'Installation', 'pin': hashlib.sha256(b'123456').hexdigest()},
         }, client)['user']
+        # This installation fixture exercises persisted data, not onboarding.
+        self.compose('exec', '-T', 'api', 'python', '-c',
+            'from app import connect; db=connect(); '
+            'db.execute("UPDATE users SET registration_complete=true WHERE id=%s", ('
+            + repr(user['uid']) + ',)); db.commit(); db.close()')
         with client.open(self.url + '/', timeout=20) as response:
             self.assertEqual(response.url, self.url + '/')
             self.assertIn(b'flutter_bootstrap.js', response.read())

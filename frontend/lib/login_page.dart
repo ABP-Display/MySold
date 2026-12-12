@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:mysold/enterPinPage.dart';
+import 'package:mysold/main.dart' show UserPreferencesLoader;
 import 'package:mysold/services/auth_service.dart';
 import 'package:mysold/l10n/app_localizations.dart';
 import 'package:mysold/providers/user_data_provider.dart';
@@ -9,10 +10,13 @@ import 'package:mysold/register_page.dart';
 import 'package:mysold/widgets/auth_layout.dart';
 import 'package:mysold/data/local_auth.dart';
 import 'package:mysold/data/api_client.dart';
+import 'package:mysold/data/auth_draft.dart';
+import 'package:mysold/widgets/auth_keyboard.dart';
+import 'package:mysold/widgets/auth_text_field.dart';
 import 'package:mysold/widgets/credential_autofill.dart';
 import 'package:mysold/services/public_documents.dart';
-import 'package:mysold/screens/settings/legal_document_page.dart';
 import 'package:mysold/screens/settings/password_recovery_page.dart';
+import 'package:mysold/screens/settings/theme_settings.dart';
 
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key});
@@ -21,18 +25,49 @@ class LoginPage extends StatefulWidget {
   State<LoginPage> createState() => _LoginPageState();
 }
 
-class _LoginPageState extends State<LoginPage> {
+class _LoginPageState extends State<LoginPage> with WidgetsBindingObserver {
   final _form = GlobalKey<FormState>();
   final emailController = TextEditingController();
   final passwordController = TextEditingController();
   final _mfaCode = TextEditingController();
   String? _challenge;
-  bool _recoveryMode = false;
   bool loading = false;
   bool obscurePassword = true;
   String? _error;
   final _emailFocus = FocusNode();
   final _passwordFocus = FocusNode();
+  final _emailKey = GlobalKey<FormFieldState<String>>();
+  final _passwordKey = GlobalKey<FormFieldState<String>>();
+  final _mfaKey = GlobalKey<FormFieldState<String>>();
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    final draft = AuthDraft.read('login');
+    emailController.text = draft['email'] as String? ?? '';
+    passwordController.text = draft['password'] as String? ?? '';
+    _mfaCode.text = draft['code'] as String? ?? '';
+    _challenge = draft['challenge'] as String?;
+    for (final controller in [emailController, passwordController, _mfaCode]) {
+      controller.addListener(_saveDraft);
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) {
+      CredentialAutofillScope.sync();
+      _saveDraft();
+    }
+  }
+
+  void _saveDraft() => AuthDraft.write('login', {
+    'email': emailController.text,
+    'password': passwordController.text,
+    'code': _mfaCode.text,
+    'challenge': _challenge,
+  });
 
   Future<void> _openPasswordResetDialog({String? challenge}) async {
     final changed = await Navigator.of(context).push<bool>(
@@ -79,13 +114,29 @@ class _LoginPageState extends State<LoginPage> {
         setState(() => _error = context.tr('Erreur de connexion'));
         return;
       }
+      if (user.registrationPending) {
+        final draft = AuthDraft.read('register');
+        draft['password'] = passwordController.text;
+        draft['uid'] = user.uid;
+        draft['step'] = 3;
+        AuthDraft.write('register', draft);
+        AuthDraft.write('route', {'page': 'register'});
+        Navigator.of(
+          context,
+        ).pushReplacement(MaterialPageRoute(builder: (_) => const Register()));
+        return;
+      }
+      AuthDraft.clearAll();
       TextInput.finishAutofillContext();
       final references = context.read<UserDataProvider>();
       references.setUser(user.uid);
       await references.ensureReferences();
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (_) => const EnterPinPage()),
+        MaterialPageRoute(
+          builder: (_) =>
+              UserPreferencesLoader(user: user, child: const EnterPinPage()),
+        ),
       );
     } on PasswordChangeRequired catch (change) {
       if (mounted) {
@@ -101,8 +152,6 @@ class _LoginPageState extends State<LoginPage> {
         setState(() {
           _challenge = factor.challenge;
           _mfaCode.clear();
-          _recoveryMode = false;
-          passwordController.clear();
         });
     } on ApiException catch (error) {
       if (mounted)
@@ -111,7 +160,6 @@ class _LoginPageState extends State<LoginPage> {
           if (error.code == 'mfa-expired') {
             _challenge = null;
             _mfaCode.clear();
-            _recoveryMode = false;
           }
         });
     } catch (_) {
@@ -122,12 +170,16 @@ class _LoginPageState extends State<LoginPage> {
           ),
         );
     } finally {
+      if (mounted && context.read<AuthService>().currentUser == null)
+        _saveDraft();
       if (mounted) setState(() => loading = false);
     }
   }
 
   @override
   Widget build(BuildContext context) => AuthScaffold(
+    theme: AppThemes.themeFor(AppThemes.defaultThemeName),
+    headerIcon: Icons.lock_outline,
     formBuilder: (context, compact) => Padding(
       padding: EdgeInsets.all(compact ? 22 : 40),
       child: Column(
@@ -135,27 +187,10 @@ class _LoginPageState extends State<LoginPage> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (compact) ...[const AuthBrand(), const SizedBox(height: 32)],
-          Align(
-            alignment: Alignment.centerLeft,
-            child: Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: AuthPalette.tint,
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: const Icon(
-                Icons.lock_outline,
-                color: AuthPalette.accent,
-                size: 24,
-              ),
-            ),
-          ),
-          const SizedBox(height: 20),
           Text(
             context.tr('HEUREUX DE VOUS RETROUVER'),
-            style: const TextStyle(
-              color: AuthPalette.accent,
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.primary,
               fontSize: 11,
               letterSpacing: 1.3,
               fontWeight: FontWeight.w600,
@@ -168,8 +203,8 @@ class _LoginPageState extends State<LoginPage> {
                   ? 'Votre espace personnel'
                   : 'Vérification en deux étapes',
             ),
-            style: const TextStyle(
-              color: AuthPalette.text,
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.onSurface,
               fontSize: 28,
               fontWeight: FontWeight.w600,
               letterSpacing: -0.8,
@@ -182,8 +217,8 @@ class _LoginPageState extends State<LoginPage> {
                   ? 'Retrouvez vos comptes, votre budget et vos projets.'
                   : 'Saisissez le code de votre application d’authentification ou un code de secours.',
             ),
-            style: const TextStyle(
-              color: AuthPalette.muted,
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
               fontSize: 13,
               height: 1.6,
             ),
@@ -199,63 +234,35 @@ class _LoginPageState extends State<LoginPage> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     if (_challenge != null) ...[
-                      TextFormField(
+                      KeyedSubtree(
                         key: const ValueKey('mfa-code'),
-                        controller: _mfaCode,
-                        enabled: !loading,
-                        autofocus: true,
-                        keyboardType: _recoveryMode
-                            ? TextInputType.text
-                            : TextInputType.number,
-                        autofillHints: _recoveryMode
-                            ? null
-                            : const [AutofillHints.oneTimeCode],
-                        autocorrect: false,
-                        enableSuggestions: false,
-                        inputFormatters: _recoveryMode
-                            ? null
-                            : [
-                                FilteringTextInputFormatter.digitsOnly,
-                                LengthLimitingTextInputFormatter(6),
-                              ],
-                        textInputAction: TextInputAction.done,
-                        onFieldSubmitted: (_) => _signIn(),
-                        validator: (value) {
-                          final code = value?.trim() ?? '';
-                          if (_recoveryMode) {
-                            return RegExp(
-                                  r'^[0-9a-fA-F]{20}$',
-                                ).hasMatch(code.replaceAll(RegExp(r'[- ]'), ''))
-                                ? null
-                                : context.tr(
-                                    'Saisissez un code de secours valide.',
-                                  );
-                          }
-                          return RegExp(r'^[0-9]{6}$').hasMatch(code)
-                              ? null
-                              : context.tr('Saisissez un code à 6 chiffres.');
-                        },
-                        decoration: InputDecoration(
-                          labelText: context.tr(
-                            _recoveryMode
-                                ? 'Code de secours'
-                                : 'Code à 6 chiffres',
-                          ),
-                          prefixIcon: const Icon(Icons.verified_user_outlined),
-                        ),
-                      ),
-                      TextButton(
-                        onPressed: loading
-                            ? null
-                            : () => setState(() {
-                                _recoveryMode = !_recoveryMode;
-                                _mfaCode.clear();
-                              }),
-                        child: Text(
-                          context.tr(
-                            _recoveryMode
-                                ? 'Utiliser l’authentificateur'
-                                : 'Utiliser un code de secours',
+                        child: authTextFormField(
+                          key: _mfaKey,
+                          controller: _mfaCode,
+                          onTapAlwaysCalled: true,
+                          onTap: () => requestAuthKeyboard(_mfaKey),
+                          enabled: !loading,
+                          autofocus: true,
+                          keyboardType: TextInputType.text,
+                          autofillHints: const [AutofillHints.oneTimeCode],
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          inputFormatters: [
+                            LengthLimitingTextInputFormatter(64),
+                          ],
+                          textInputAction: TextInputAction.done,
+                          onFieldSubmitted: (_) => _signIn(),
+                          validator: (value) =>
+                              value == null || value.trim().isEmpty
+                              ? context.tr('Champ obligatoire')
+                              : null,
+                          decoration: InputDecoration(
+                            labelText: context.tr(
+                              'Code A2F ou code de secours',
+                            ),
+                            prefixIcon: const Icon(
+                              Icons.verified_user_outlined,
+                            ),
                           ),
                         ),
                       ),
@@ -264,7 +271,6 @@ class _LoginPageState extends State<LoginPage> {
                             ? null
                             : () => setState(() {
                                 _challenge = null;
-                                _recoveryMode = false;
                                 _mfaCode.clear();
                                 _error = null;
                               }),
@@ -276,19 +282,17 @@ class _LoginPageState extends State<LoginPage> {
                         name: 'username',
                         autocomplete: 'username',
                         obscure: false,
-                        child: TextFormField(
-                          key: const ValueKey('login-email'),
+                        child: authTextFormField(
+                          key: _emailKey,
                           controller: emailController,
                           focusNode: _emailFocus,
                           onTapAlwaysCalled: true,
                           onTap: () {
-                            _emailFocus.requestFocus();
-                            SystemChannels.textInput.invokeMethod<void>(
-                              'TextInput.show',
-                            );
+                            requestAuthKeyboard(_emailKey);
                           },
                           enabled: !loading,
                           keyboardType: TextInputType.emailAddress,
+                          saveCredentials: true,
                           autofillHints: const [AutofillHints.username],
                           autocorrect: false,
                           textInputAction: TextInputAction.next,
@@ -314,19 +318,17 @@ class _LoginPageState extends State<LoginPage> {
                         name: 'password',
                         autocomplete: 'current-password',
                         obscure: obscurePassword,
-                        child: TextFormField(
-                          key: const ValueKey('login-password'),
+                        child: authTextFormField(
+                          key: _passwordKey,
                           controller: passwordController,
                           focusNode: _passwordFocus,
                           onTapAlwaysCalled: true,
                           onTap: () {
-                            _passwordFocus.requestFocus();
-                            SystemChannels.textInput.invokeMethod<void>(
-                              'TextInput.show',
-                            );
+                            requestAuthKeyboard(_passwordKey);
                           },
                           enabled: !loading,
                           obscureText: obscurePassword,
+                          saveCredentials: true,
                           autofillHints: const [AutofillHints.password],
                           autocorrect: false,
                           enableSuggestions: false,
@@ -392,12 +394,12 @@ class _LoginPageState extends State<LoginPage> {
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           if (loading) ...[
-                            const SizedBox(
+                            SizedBox(
                               width: 18,
                               height: 18,
                               child: CircularProgressIndicator(
                                 strokeWidth: 2,
-                                color: AuthPalette.background,
+                                color: Theme.of(context).colorScheme.onPrimary,
                               ),
                             ),
                             const SizedBox(width: 10),
@@ -433,20 +435,27 @@ class _LoginPageState extends State<LoginPage> {
             children: [
               Text(
                 context.tr('Pas encore de compte ?'),
-                style: const TextStyle(color: AuthPalette.muted, fontSize: 13),
+                style: TextStyle(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  fontSize: 13,
+                ),
               ),
               TextButton(
                 onPressed: loading
                     ? null
-                    : () => Navigator.of(context).push(
-                        MaterialPageRoute(builder: (_) => const Register()),
-                      ),
+                    : () {
+                        _saveDraft();
+                        AuthDraft.write('route', {'page': 'register'});
+                        Navigator.of(context).push(
+                          MaterialPageRoute(builder: (_) => const Register()),
+                        );
+                      },
                 child: Text(context.tr('Creer un compte')),
               ),
             ],
           ),
           const SizedBox(height: 22),
-          const Divider(color: AuthPalette.border),
+          Divider(color: Theme.of(context).colorScheme.outlineVariant),
           const SizedBox(height: 10),
           Wrap(
             alignment: WrapAlignment.center,
@@ -454,10 +463,6 @@ class _LoginPageState extends State<LoginPage> {
               TextButton(
                 onPressed: () => openPublicDocument('/presentation'),
                 child: Text(context.tr('Découvrir MySold')),
-              ),
-              TextButton(
-                onPressed: () => LegalDocument.cookies.open(context),
-                child: Text(context.tr('Cookies et stockage local')),
               ),
             ],
           ),
@@ -468,6 +473,7 @@ class _LoginPageState extends State<LoginPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     emailController.dispose();
     passwordController.dispose();
     _mfaCode.dispose();

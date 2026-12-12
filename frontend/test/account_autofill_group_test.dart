@@ -1,64 +1,41 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mysold/widgets/auth_text_field.dart';
 import 'package:mysold/widgets/account_autofill_group.dart';
 
 void main() {
+  setUp(() => debugNativeAuthInputs = false);
+  tearDown(() => debugNativeAuthInputs = null);
   testWidgets(
-    'Confirmation secrets share a native autofill form with an untabbable username',
+    'Verification groups expose no username and cancel credential saving',
     (tester) async {
+      final controller = TextEditingController();
       await tester.pumpWidget(
-        const MaterialApp(
+        MaterialApp(
           home: Scaffold(
             body: AccountAutofillGroup(
               username: 'alice@example.test',
-              child: TextField(
+              child: authTextFormField(
+                controller: controller,
                 obscureText: true,
-                autofillHints: [AutofillHints.password],
-                decoration: InputDecoration(labelText: 'Mot de passe actuel'),
+                autofillHints: const [AutofillHints.password],
               ),
             ),
           ),
         ),
       );
-      expect(
-        tester
-            .widget<Opacity>(
-              find.descendant(
-                of: find.byType(AutofillIdentifier),
-                matching: find.byType(Opacity),
-              ),
-            )
-            .opacity,
-        0,
-      );
-      await tester.showKeyboard(find.byType(TextField).last);
+      expect(find.byType(AutofillIdentifier), findsNothing);
+      expect(find.byType(TextField), findsOneWidget);
+      await tester.showKeyboard(find.byType(TextField));
       final message = tester.testTextInput.log.lastWhere(
         (entry) => entry.method == 'TextInput.setClient',
       );
       final config = (message.arguments as List)[1] as Map;
-      final fields = config['fields'] as List;
-      final username = fields.cast<Map>().singleWhere(
-        (field) => ((field['autofill'] as Map)['hints'] as List).contains(
-          AutofillHints.username,
-        ),
-      );
       expect(
-        ((username['autofill'] as Map)['editingValue'] as Map)['text'],
-        'alice@example.test',
-      );
-      expect(
-        fields.any(
-          (field) => ((field['autofill'] as Map)['hints'] as List).contains(
-            AutofillHints.password,
-          ),
-        ),
+        config['autofill'] == null ||
+            (config['autofill'] as Map)['enabled'] == false,
         true,
       );
-      final hidden = tester.widget<TextField>(
-        find.byType(TextField, skipOffstage: false).first,
-      );
-      expect(hidden.focusNode!.canRequestFocus, false);
-      expect(hidden.focusNode!.skipTraversal, true);
       await tester.pumpWidget(const SizedBox());
       expect(
         tester.testTextInput.log
@@ -68,32 +45,29 @@ void main() {
             .arguments,
         false,
       );
+      controller.dispose();
     },
   );
-
-  testWidgets('PIN confirmations stay in the form with HTML autocomplete off', (
+  testWidgets('Explicit login credentials keep their autofill hints', (
     tester,
   ) async {
+    final controller = TextEditingController();
     await tester.pumpWidget(
-      const MaterialApp(
+      MaterialApp(
         home: Scaffold(
-          body: AccountAutofillGroup(
-            username: 'alice@example.test',
-            child: TextField(
-              obscureText: true,
-              keyboardType: TextInputType.number,
-              autofillHints: AccountAutofillGroup.pinHints,
-            ),
+          body: authTextFormField(
+            controller: controller,
+            saveCredentials: true,
+            obscureText: true,
+            autofillHints: const [AutofillHints.password],
           ),
         ),
       ),
     );
-    await tester.showKeyboard(find.byType(TextField).last);
-    final message = tester.testTextInput.log.lastWhere(
-      (entry) => entry.method == 'TextInput.setClient',
-    );
-    final config = (message.arguments as List)[1] as Map;
-    expect((config['autofill'] as Map)['hints'], ['off']);
-    expect(config['fields'], hasLength(2));
+    expect(tester.widget<TextField>(find.byType(TextField)).autofillHints, [
+      AutofillHints.password,
+    ]);
+    await tester.pumpWidget(const SizedBox());
+    controller.dispose();
   });
 }

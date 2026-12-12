@@ -34,6 +34,10 @@ class ApiTests(unittest.TestCase):
         }, headers=HEADERS)
         self.assertEqual(response.status_code, 200, response.json)
         self.assertIn('HttpOnly', response.headers['Set-Cookie'])
+        # These fixtures represent existing, fully onboarded accounts. The new
+        # registration lifecycle is exercised separately in test_registration.
+        with connect() as db:
+            db.execute('UPDATE users SET registration_complete=true WHERE id=%s', (response.json['user']['uid'],))
         return response.json['user']['uid']
 
     def path(self, path, uid=None):

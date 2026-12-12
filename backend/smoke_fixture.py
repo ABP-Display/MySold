@@ -34,6 +34,9 @@ else:
     if result.status_code != 200:
         raise SystemExit(str(result.json))
     uid = result.json['user']['uid']
+    # Explicitly opted-in synthetic UI fixture, representing an existing account.
+    with connect() as db:
+        db.execute('UPDATE users SET registration_complete=true WHERE id=%s', (uid,))
     date = {'_type': 'timestamp', 'value': '2026-10-22T12:00:00.000Z'}
     docs = {
         'accounts/cash': {'name': 'Compte courant (test)', 'balance': 2000},

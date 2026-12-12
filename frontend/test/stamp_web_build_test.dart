@@ -29,9 +29,12 @@ void main() {
           'build/web/pwa_updates.js',
         )..writeAsStringSync("const LOCAL_BUILD = '__MYSOLD_BUILD_VERSION__';");
         final app = File('build/web/main.dart.js')..writeAsStringSync('app-v1');
+        File(
+          'build/web/startup_theme.js',
+        ).writeAsStringSync('startup-theme-v1');
         final index = File('build/web/index.html')
           ..writeAsStringSync(
-            '<script src="pwa_updates.js"></script><script src="flutter_bootstrap.js"></script>',
+            '<script src="startup_theme.js"></script><script src="pwa_updates.js"></script><script src="flutter_bootstrap.js"></script>',
           );
         final bootstrap = File('build/web/flutter_bootstrap.js')
           ..writeAsStringSync('{"mainJsPath":"main.dart.js"}');
@@ -39,6 +42,10 @@ void main() {
         final manifest = File('build/web/version.json');
         stamp.main(['--build-version=2026.10.23.2145']);
         final first = worker.readAsStringSync();
+        expect(
+          index.readAsStringSync(),
+          contains('startup_theme.js?mysold_build=2026.10.23.2145-'),
+        );
         expect(
           index.readAsStringSync(),
           contains('pwa_updates.js?mysold_build=2026.10.23.2145-'),

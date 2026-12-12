@@ -1,6 +1,7 @@
 import 'package:mysold/data/api_client.dart';
 import 'package:mysold/data/document_store.dart';
 import 'package:mysold/data/local_auth.dart';
+import 'package:mysold/data/auth_draft.dart';
 import 'package:mysold/services/app_logger.dart';
 
 class AuthService {
@@ -74,4 +75,45 @@ class AuthService {
   }
 
   Future<void> signOut() => _auth.signOut();
+
+  Future<void> completeRegistration({
+    Map<String, dynamic>? profile,
+    bool skipMfa = false,
+    required bool legalAccepted,
+  }) async {
+    await ApiClient.instance.request('auth/registration/complete', {
+      if (profile != null) 'profile': encodeValue(profile),
+      'skipMfa': skipMfa,
+      'legalAccepted': legalAccepted,
+    });
+    final uid = _auth.currentUser?.uid;
+    AuthDraft.clearAll();
+    if (uid != null) AuthDraft.write('unlocked', {'uid': uid});
+    await _auth.initialize();
+  }
+
+  Future<User?> resumeRegistration(String email) async {
+    final response = await ApiClient.instance.request('auth/session');
+    final user = response['user'];
+    if (user is! Map ||
+        user['registrationPending'] != true ||
+        user['email'] != email.trim().toLowerCase())
+      return null;
+    await _auth.initialize();
+    return _auth.currentUser;
+  }
+
+  Future<Map<String, dynamic>> registrationProfile() =>
+      ApiClient.instance.request('auth/registration');
+
+  Future<User> updatePendingCredentials(String email, String password) async {
+    final response = await ApiClient.instance.request('auth/registration', {
+      'email': email,
+      'password': password,
+    });
+    final data = response['user'] as Map;
+    final user = User(data['uid'], data['email'], registrationPending: true);
+    _auth.currentUser = user;
+    return user;
+  }
 }

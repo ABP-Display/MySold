@@ -24,9 +24,11 @@ class SharedTransferTests(unittest.TestCase):
         self.alice, self.bob, self.outsider = [app.test_client() for _ in range(3)]
         self.ids = {}
         for client, name in [(self.alice, 'Alice'), (self.bob, 'Bob'), (self.outsider, 'Other')]:
-            r = self.call(client, 'auth/register', email=name.lower()+'@example.test', password='Password-123!',
+            r = self.call(client, 'auth/register', email=name.lower()+'@example.test', password='Shared-Password-123!',
                           profile=dict(firstName=name, currencyCode='EUR'))
             uid = r.json['user']['uid']
+            with connect() as db:
+                db.execute('UPDATE users SET registration_complete=true WHERE id=%s', (uid,))
             self.ids[client] = uid
             self.call(client, 'documents/commit', requestId=secrets.token_hex(16),
                       operations=[dict(path='users/'+uid+'/accounts/personal', action='set',

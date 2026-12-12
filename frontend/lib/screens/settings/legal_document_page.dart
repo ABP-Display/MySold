@@ -6,7 +6,7 @@ import 'package:mysold/widgets/app_design.dart';
 enum LegalDocument {
   terms('Conditions générales d’utilisation', ['terms'], 'legal_terms_full'),
   privacy('Politique de confidentialité', ['privacy'], 'privacy_policy_full'),
-  notices('Mentions légales et cookies', ['legal', 'cookies']),
+  notices('Mentions légales', ['legal']),
   cookies('Cookies et stockage local', ['cookies']);
 
   const LegalDocument(this.title, this.paths, [this.fallback]);

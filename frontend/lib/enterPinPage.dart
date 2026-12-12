@@ -1,13 +1,12 @@
 import 'dart:convert';
 
 import 'package:mysold/data/document_store.dart';
+import 'package:mysold/data/auth_draft.dart';
 import 'package:crypto/crypto.dart';
 import 'package:mysold/data/local_auth.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:mysold/widgets/auth_layout.dart';
-import 'package:mysold/widgets/account_autofill_group.dart';
-import 'package:pin_code_fields/pin_code_fields.dart';
+import 'package:mysold/widgets/pin_code_input.dart';
 import 'package:mysold/l10n/app_localizations.dart';
 import 'package:mysold/login_page.dart';
 import 'package:mysold/main.dart';
@@ -22,6 +21,8 @@ class EnterPinPage extends StatefulWidget {
 
 class _EnterPinPageState extends State<EnterPinPage> {
   String _pin = '';
+  final _pinController = TextEditingController();
+  final _pinFocus = FocusNode();
   String? errorText;
   bool loading = false;
   bool loadingPinStatus = true;
@@ -33,6 +34,13 @@ class _EnterPinPageState extends State<EnterPinPage> {
   void initState() {
     super.initState();
     _loadPinStatus();
+  }
+
+  @override
+  void dispose() {
+    _pinController.dispose();
+    _pinFocus.dispose();
+    super.dispose();
   }
 
   Future<void> _loadPinStatus() async {
@@ -101,6 +109,7 @@ class _EnterPinPageState extends State<EnterPinPage> {
 
   Future<void> _continueToHome() async {
     final auth = LocalAuth.instance;
+    AuthDraft.write('unlocked', {'uid': auth.currentUser!.uid});
     if (auth.pendingMfaReminder) {
       auth.pendingMfaReminder = false;
       final activate = await showDialog<bool>(
@@ -142,9 +151,10 @@ class _EnterPinPageState extends State<EnterPinPage> {
   }
 
   @override
-  Widget build(BuildContext context) => Theme(
-    data: AuthPalette.theme,
-    child: Scaffold(
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Scaffold(
       body: SafeArea(
         child: LayoutBuilder(
           builder: (context, viewport) => SingleChildScrollView(
@@ -162,9 +172,9 @@ class _EnterPinPageState extends State<EnterPinPage> {
                   child: Container(
                     padding: const EdgeInsets.all(24),
                     decoration: BoxDecoration(
-                      color: AuthPalette.surface,
+                      color: colors.surface,
                       borderRadius: BorderRadius.circular(24),
-                      border: Border.all(color: AuthPalette.border, width: 1.5),
+                      border: Border.all(color: colors.outline, width: 1.5),
                     ),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
@@ -184,55 +194,18 @@ class _EnterPinPageState extends State<EnterPinPage> {
                         if (loadingPinStatus)
                           const Center(child: CircularProgressIndicator())
                         else ...[
-                          AccountAutofillGroup(
-                            username:
-                                LocalAuth.instance.currentUser?.email ?? '',
-                            child: LayoutBuilder(
-                              builder: (context, constraints) =>
-                                  PinCodeTextField(
-                                    appContext: context,
-                                    length: 6,
-                                    obscureText: true,
-                                    useExternalAutoFillGroup: true,
-                                    enabled: !loading,
-                                    keyboardType: TextInputType.number,
-                                    inputFormatters: [
-                                      FilteringTextInputFormatter.digitsOnly,
-                                    ],
-                                    animationType: AnimationType.none,
-                                    animationDuration: Duration.zero,
-                                    enableActiveFill: true,
-                                    cursorColor: AuthPalette.accent,
-                                    textStyle: const TextStyle(
-                                      color: AuthPalette.text,
-                                      fontSize: 20,
-                                    ),
-                                    pinTheme: PinTheme(
-                                      shape: PinCodeFieldShape.box,
-                                      borderRadius: BorderRadius.circular(10),
-                                      fieldHeight: 54,
-                                      fieldWidth:
-                                          ((constraints.maxWidth - 30) / 6)
-                                              .clamp(24.0, 48.0),
-                                      borderWidth: 1.5,
-                                      selectedBorderWidth: 2,
-                                      activeColor: AuthPalette.accent,
-                                      selectedColor: AuthPalette.accent,
-                                      inactiveColor: AuthPalette.border,
-                                      activeFillColor: AuthPalette.tint,
-                                      selectedFillColor: AuthPalette.tint,
-                                      inactiveFillColor: AuthPalette.field,
-                                      errorBorderColor: Theme.of(
-                                        context,
-                                      ).colorScheme.error,
-                                    ),
-                                    onChanged: (value) => setState(() {
-                                      _pin = value;
-                                      errorText = null;
-                                    }),
-                                    onCompleted: (_) => _checkPin(),
-                                  ),
-                            ),
+                          PinCodeInput(
+                            controller: _pinController,
+                            focusNode: _pinFocus,
+                            enabled: !loading,
+                            onChanged: (value) {
+                              setState(() {
+                                _pin = value;
+                                errorText = null;
+                              });
+                              if (value.length == 6) _checkPin();
+                            },
+                            onSubmitted: (_) => _checkPin(),
                           ),
                           if (errorText != null) ...[
                             const SizedBox(height: 10),
@@ -241,9 +214,7 @@ class _EnterPinPageState extends State<EnterPinPage> {
                               child: Text(
                                 errorText!,
                                 textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  color: AuthPalette.theme.colorScheme.error,
-                                ),
+                                style: TextStyle(color: colors.error),
                               ),
                             ),
                           ],
@@ -278,6 +249,6 @@ class _EnterPinPageState extends State<EnterPinPage> {
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }

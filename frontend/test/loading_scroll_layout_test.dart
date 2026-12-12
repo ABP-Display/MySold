@@ -3,11 +3,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mysold/widgets/app_loading_screen.dart';
 import 'package:mysold/widgets/app_workspace.dart';
 import 'package:mysold/widgets/lazy_section_list.dart';
+import 'package:mysold/screens/settings/theme_settings.dart';
 
 void main() {
-  for (final brightness in Brightness.values) {
+  for (final entry in AppThemes.themes.entries) {
     testWidgets(
-      'Loader stays black and supports reduced motion in $brightness',
+      'Loader follows ${entry.key} while its logo stays black and rounded',
       (tester) async {
         tester.view.physicalSize = const Size(320, 320);
         tester.view.devicePixelRatio = 1;
@@ -15,7 +16,7 @@ void main() {
         addTearDown(tester.view.resetDevicePixelRatio);
         await tester.pumpWidget(
           MaterialApp(
-            theme: ThemeData(brightness: brightness),
+            theme: entry.value,
             builder: (context, child) => MediaQuery(
               data: MediaQuery.of(context).copyWith(
                 disableAnimations: true,
@@ -29,7 +30,21 @@ void main() {
         await tester.pumpAndSettle();
         expect(
           tester.widget<Scaffold>(find.byType(Scaffold)).backgroundColor,
-          Colors.black,
+          entry.value.scaffoldBackgroundColor,
+        );
+        final frame = tester.widget<Container>(
+          find.byKey(const ValueKey('loading-logo-frame')),
+        );
+        final decoration = frame.decoration! as BoxDecoration;
+        expect(decoration.color, Colors.black);
+        expect(decoration.borderRadius, BorderRadius.circular(20));
+        final progress = tester.widget<CircularProgressIndicator>(
+          find.byType(CircularProgressIndicator),
+        );
+        expect(progress.color, entry.value.colorScheme.primary);
+        expect(
+          progress.backgroundColor,
+          entry.value.colorScheme.outlineVariant,
         );
         expect(find.byType(Image), findsOneWidget);
         expect(tester.hasRunningAnimations, false);

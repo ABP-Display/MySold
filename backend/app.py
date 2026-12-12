@@ -106,7 +106,8 @@ def require_application_header():
         if request.headers.get('X-MySold-Request') != '1':
             raise Problem('Requête refusée.', 'csrf', 403)
         if not is_allowed_origin(request.headers.get('Origin'),
-                                 os.getenv('APP_ORIGIN', DEFAULT_APP_ORIGIN)):
+                                 os.getenv('APP_ORIGIN', DEFAULT_APP_ORIGIN),
+                                 allow_lan_http=os.getenv('MYSOLD_ALLOW_LAN_HTTP', 'false').lower() == 'true'):
             raise Problem('Origine refusée.', 'csrf', 403)
 
 
@@ -127,7 +128,7 @@ def session_user(db):
     token = request.cookies.get('mysold_session', '')
     if not token or len(token) > 128:
         return None
-    return db.execute('''SELECT u.id, u.email, s.verified_at, s.expires_at FROM sessions s
+    return db.execute('''SELECT u.id, u.email, u.registration_complete, s.verified_at, s.expires_at FROM sessions s
         JOIN users u ON u.id = s.user_id WHERE s.token_hash = %s AND s.expires_at > now()
         AND u.temporary_password_expires_at IS NULL''',
                       (digest(token),)).fetchone()
@@ -140,6 +141,8 @@ def authenticated(function):
             user = session_user(db)
             if not user:
                 raise Problem('Veuillez vous reconnecter.', 'unauthorized', 401)
+            if not user['registration_complete'] and not request.path.startswith('/api/auth/'):
+                raise Problem('Terminez la création de votre compte.', 'registration-incomplete', 403)
             g.db, g.user = db, user
             return function(*args, **kwargs)
     return wrapped
@@ -152,12 +155,13 @@ def cookie_response(user, db=None, mfa_recommended=False):
         connection.execute('DELETE FROM sessions WHERE expires_at < now()')
         connection.execute('INSERT INTO sessions(token_hash,user_id,expires_at) VALUES (%s,%s,%s)',
                    (digest(token), user['id'], expires_at))
+        return connection.execute('SELECT registration_complete FROM users WHERE id=%s', (user['id'],)).fetchone()['registration_complete']
     if db is None:
         with connect() as connection:
-            store(connection)
+            complete = store(connection)
     else:
-        store(db)
-    response = jsonify(user={'uid': user['id'], 'email': user['email']},
+        complete = store(db)
+    response = jsonify(user={'uid': user['id'], 'email': user['email'], 'registrationPending': not complete},
                        expiresAt=expires_at.isoformat(), mfaRecommended=mfa_recommended)
     response.set_cookie('mysold_session', token, httponly=True, samesite='Strict',
                         secure=(os.getenv('COOKIE_SECURE', 'true').lower() == 'true'
@@ -199,7 +203,7 @@ def health():
 def session():
     with connect() as db:
         user = session_user(db)
-        return jsonify(user=None if not user else {'uid': user['id'], 'email': user['email']},
+        return jsonify(user=None if not user else {'uid': user['id'], 'email': user['email'], 'registrationPending': not user['registration_complete']},
                        expiresAt=user['expires_at'].isoformat() if user else None)
 
 
@@ -209,6 +213,10 @@ def register():
         raise Problem('Les inscriptions sont fermées.', 'registration-closed', 403)
     data = body()
     email, password = credentials(data)
+    if not (12 <= len(password) <= 256 and re.search(r'[A-Z]', password)
+            and re.search(r'[a-z]', password) and re.search(r'[0-9]', password)
+            and re.search(r'[^a-zA-Z0-9\s]', password)):
+        raise Problem('Le mot de passe doit contenir au moins 12 caractères, une majuscule, une minuscule, un chiffre et un symbole.')
     rate_limit('register:' + request.headers.get('X-Real-IP', request.remote_addr), 10)
     profile = data.get('profile', {})
     if not isinstance(profile, dict):
@@ -219,12 +227,80 @@ def register():
     uid = secrets.token_hex(16)
     try:
         with connect() as db:
-            db.execute('INSERT INTO users(id,email,password_hash) VALUES (%s,%s,%s)',
+            db.execute('INSERT INTO users(id,email,password_hash,registration_complete) VALUES (%s,%s,%s,false)',
                        (uid, email, generate_password_hash(password, method='scrypt')))
             save(db, uid, 'user', profile)
     except psycopg.errors.UniqueViolation:
         raise Problem('Impossible de créer ce compte.', 'registration-failed', 409)
     return cookie_response({'id': uid, 'email': email})
+
+
+@app.get('/api/auth/registration')
+@authenticated
+def registration_status():
+    profile = load(g.db, g.user['id'], 'user') or {}
+    return jsonify(profile={k: v for k, v in profile.items() if k != 'pin'},
+                   complete=g.user['registration_complete'])
+
+
+@app.post('/api/auth/registration')
+@authenticated
+def update_registration_credentials():
+    db, uid = g.db, g.user['id']
+    state = db.execute('SELECT registration_complete FROM users WHERE id=%s FOR UPDATE', (uid,)).fetchone()
+    if state['registration_complete']:
+        raise Problem('Ce compte est déjà créé.', status=403)
+    factor = db.execute('SELECT secret FROM mfa WHERE user_id=%s', (uid,)).fetchone()
+    if factor and factor['secret']:
+        raise Problem('La double authentification est déjà activée.', status=409)
+    email, password = credentials(body())
+    if not (12 <= len(password) <= 256 and re.search(r'[A-Z]', password)
+            and re.search(r'[a-z]', password) and re.search(r'[0-9]', password)
+            and re.search(r'[^a-zA-Z0-9\s]', password)):
+        raise Problem('Le mot de passe doit contenir au moins 12 caractères, une majuscule, une minuscule, un chiffre et un symbole.')
+    try:
+        db.execute('UPDATE users SET email=%s,password_hash=%s WHERE id=%s',
+                   (email, generate_password_hash(password, method='scrypt'), uid))
+    except psycopg.errors.UniqueViolation:
+        raise Problem('Impossible de créer ce compte.', 'registration-failed', 409)
+    profile = load(db, uid, 'user') or {}
+    profile['email'] = email
+    save(db, uid, 'user', profile)
+    db.execute('UPDATE mfa SET pending_secret=NULL,pending_expires_at=NULL WHERE user_id=%s AND secret IS NULL', (uid,))
+    return jsonify(user={'uid': uid, 'email': email, 'registrationPending': True})
+
+
+@app.post('/api/auth/registration/complete')
+@authenticated
+def complete_registration():
+    db, uid = g.db, g.user['id']
+    state = db.execute('SELECT registration_complete FROM users WHERE id=%s FOR UPDATE', (uid,)).fetchone()
+    if state['registration_complete']:
+        return jsonify(ok=True)
+    profile = load(db, uid, 'user') or {}
+    payload = body()
+    if payload.get('legalAccepted') is not True:
+        raise Problem('Acceptez les CGU, la politique de confidentialité et la politique relative aux cookies.', 'legal-acceptance-required')
+    updates = payload.get('profile', {})
+    editable = PROFILE_FIELDS - {'email', 'authProvider', 'createdAt', 'lastConnection', 'investmentCategories'}
+    if not isinstance(updates, dict) or not set(updates).issubset(editable):
+        raise Problem('Profil invalide.')
+    profile.update(updates)
+    validate_document('user', profile)
+    factor = db.execute('SELECT secret IS NOT NULL AS enabled FROM mfa WHERE user_id=%s', (uid,)).fetchone()
+    if not factor or not factor['enabled']:
+        if payload.get('skipMfa') is not True:
+            raise Problem('Activez la double authentification ou choisissez explicitement de passer cette étape.', 'mfa-required', 409)
+        db.execute('DELETE FROM mfa WHERE user_id=%s AND secret IS NULL', (uid,))
+    if (not all(isinstance(profile.get(k), str) and profile[k].strip() for k in ('firstName','lastName','phone','theme','languageCode','currencyCode'))
+            or not re.fullmatch(r'[a-fA-F0-9]{64}', str(profile.get('pin', '')))
+            or profile.get('reconnectionFrequency') not in ('always', 'never')
+            or type(profile.get('lockDelayMinutes')) is not int
+            or profile['lockDelayMinutes'] not in (0, 1, 5, 15, 60)):
+        raise Problem('Complétez votre profil et vos préférences de sécurité.')
+    save(db, uid, 'user', profile)
+    db.execute('UPDATE users SET registration_complete=true WHERE id=%s', (uid,))
+    return jsonify(ok=True)
 
 
 # A fixed hash ensures nonexistent users also pay the password-check cost.
@@ -260,6 +336,8 @@ def login():
 
 
 def consume_mfa_code(db, uid, factor, code):
+    if isinstance(code, str):
+        code = code.strip()
     counter = totp.verify(factor['secret'], code, factor['last_counter'])
     if counter is not None:
         db.execute('UPDATE mfa SET last_counter=%s WHERE user_id=%s', (counter, uid))
@@ -318,6 +396,46 @@ def revoke_other_sessions():
     g.db.execute('DELETE FROM mfa_challenges WHERE user_id=%s', (g.user['id'],))
 
 
+@app.post('/api/auth/account/password')
+@app.post('/api/auth/account/email')
+@authenticated
+def change_account_credentials():
+    if not g.user['registration_complete']:
+        raise Problem('Terminez la création de votre compte.', 'registration-incomplete', 403)
+    data = body()
+    factor = mfa_password(data)
+    changing_password = request.path.endswith('/password')
+    if changing_password:
+        value = data.get('newPassword')
+        if not (isinstance(value, str) and 12 <= len(value) <= 256
+                and re.search(r'[A-Z]', value) and re.search(r'[a-z]', value)
+                and re.search(r'[0-9]', value) and re.search(r'[^a-zA-Z0-9\s]', value)):
+            raise Problem('Choisissez un mot de passe respectant les critères indiqués.', 'weak-password')
+        if value == data['password']:
+            raise Problem('Choisissez un mot de passe différent du mot de passe actuel.', 'unchanged-password')
+    else:
+        value, _ = credentials({'email': data.get('email'), 'password': 'validation-only'})
+        if value == g.user['email']:
+            raise Problem('Cette adresse est déjà votre adresse de connexion.', 'unchanged-email')
+    if factor and factor['secret'] and not consume_mfa_code(g.db, g.user['id'], factor, data.get('code')):
+        raise Problem('Code incorrect.', 'invalid-mfa', 401)
+    if changing_password:
+        g.db.execute('UPDATE users SET password_hash=%s WHERE id=%s',
+                     (generate_password_hash(value, method='scrypt'), g.user['id']))
+    else:
+        try:
+            with g.db.transaction():
+                g.db.execute('UPDATE users SET email=%s WHERE id=%s', (value, g.user['id']))
+        except psycopg.errors.UniqueViolation:
+            raise Problem('Cette adresse e-mail est déjà utilisée.', 'email-exists', 409)
+        profile = load(g.db, g.user['id'], 'user') or {}
+        profile['email'] = value
+        save(g.db, g.user['id'], 'user', profile)
+    revoke_other_sessions()
+    g.db.execute('DELETE FROM password_challenges WHERE user_id=%s', (g.user['id'],))
+    return jsonify(ok=True)
+
+
 def replace_recovery_codes():
     codes = totp.recovery_codes()
     g.db.execute('DELETE FROM mfa_recovery WHERE user_id=%s', (g.user['id'],))
@@ -338,12 +456,37 @@ def mfa_status():
 @app.post('/api/auth/mfa/setup')
 @authenticated
 def mfa_setup():
-    factor = mfa_password(body())
+    data = body()
+    factor = mfa_password(data)
     if factor and factor['secret']:
         raise Problem('La double authentification est déjà activée.', status=409)
-    secret = totp.new_secret()
+    secret = (factor['pending_secret'] if factor and factor['pending_secret']
+              and factor['pending_expires_at'] > now() and not data.get('restart')
+              else totp.new_secret())
     g.db.execute('''INSERT INTO mfa(user_id,pending_secret,pending_expires_at) VALUES (%s,%s,%s)
         ON CONFLICT(user_id) DO UPDATE SET pending_secret=excluded.pending_secret,pending_expires_at=excluded.pending_expires_at''',
+        (g.user['id'], vault(g.db).mfa_seal(g.user['id'], secret), now() + timedelta(minutes=10)))
+    return jsonify(secret=secret, uri=totp.provisioning_uri(secret, g.user['email']))
+
+
+@app.post('/api/auth/registration/mfa/restart')
+@authenticated
+def restart_registration_mfa():
+    # Never permit this onboarding action to reset a completed account's MFA.
+    state = g.db.execute('SELECT registration_complete FROM users WHERE id=%s FOR UPDATE',
+                         (g.user['id'],)).fetchone()
+    if state['registration_complete']:
+        raise Problem('Ce compte est déjà créé.', 'registration-complete', 403)
+    factor = mfa_password(body())
+    # Reuse an unexpired pending secret when retrying a lost reset response.
+    secret = (factor['pending_secret'] if factor and not factor['secret']
+              and factor['pending_secret'] and factor['pending_expires_at'] > now()
+              else totp.new_secret())
+    g.db.execute('DELETE FROM mfa_recovery WHERE user_id=%s', (g.user['id'],))
+    revoke_other_sessions()
+    g.db.execute('''INSERT INTO mfa(user_id,secret,pending_secret,pending_expires_at,last_counter)
+        VALUES (%s,NULL,%s,%s,-1) ON CONFLICT(user_id) DO UPDATE SET
+        secret=NULL,pending_secret=excluded.pending_secret,pending_expires_at=excluded.pending_expires_at,last_counter=-1''',
         (g.user['id'], vault(g.db).mfa_seal(g.user['id'], secret), now() + timedelta(minutes=10)))
     return jsonify(secret=secret, uri=totp.provisioning_uri(secret, g.user['email']))
 
@@ -929,7 +1072,7 @@ def annual_analysis():
 
 configure_shared(app, authenticated, body, Problem, rate_limit, load, save)
 issue_password_change = configure_recovery(app, connect, body, credentials, Problem,
-                                          rate_limit, load, load_factor, now, digest)
+                                          rate_limit, load, load_factor, now, digest, consume_mfa_code)
 
 
 if __name__ == '__main__':

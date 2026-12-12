@@ -1,6 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:mysold/services/text_clipboard.dart';
 import 'package:mysold/data/api_client.dart';
+import 'package:mysold/data/auth_draft.dart';
+import 'package:mysold/widgets/auth_keyboard.dart';
+import 'package:mysold/widgets/auth_text_field.dart';
+import 'package:mysold/widgets/auth_step_actions.dart';
+import 'package:mysold/widgets/credential_autofill.dart';
 import 'package:mysold/l10n/app_localizations.dart';
 import 'package:mysold/widgets/totp_qr_code.dart';
 
@@ -17,6 +23,12 @@ class MfaEnrollment extends StatefulWidget {
   final Future<void> Function() onFinished;
   final VoidCallback onEnabled;
   final MfaRequest? request;
+  final bool requiredEnrollment;
+  final String? draftKey;
+  final String finishLabel;
+  final VoidCallback? onBack;
+  final bool restartSetup;
+  final VoidCallback? onReset;
 
   const MfaEnrollment({
     super.key,
@@ -24,21 +36,33 @@ class MfaEnrollment extends StatefulWidget {
     required this.onFinished,
     required this.onEnabled,
     this.request,
+    this.requiredEnrollment = false,
+    this.draftKey,
+    this.finishLabel = 'Accéder à mon espace',
+    this.onBack,
+    this.restartSetup = false,
+    this.onReset,
   });
 
   @override
   State<MfaEnrollment> createState() => _MfaEnrollmentState();
 }
 
-class _MfaEnrollmentState extends State<MfaEnrollment> {
+class _MfaEnrollmentState extends State<MfaEnrollment>
+    with WidgetsBindingObserver {
   final _form = GlobalKey<FormState>();
   final _code = TextEditingController();
+  final _password = TextEditingController();
+  final _passwordKey = GlobalKey();
+  final _codeKey = GlobalKey<FormFieldState<String>>();
   bool _busy = true;
   bool _enabling = false;
   bool _finishing = false;
   bool _enabled = false;
   bool _activationUncertain = false;
   bool _saved = false;
+  bool _keyCopied = false;
+  bool _resetUncertain = false;
   String? _secret;
   String? _uri;
   String? _error;
@@ -49,12 +73,54 @@ class _MfaEnrollmentState extends State<MfaEnrollment> {
   @override
   void initState() {
     super.initState();
-    _setup();
+    WidgetsBinding.instance.addObserver(this);
+    final draft = AuthDraft.read('mfa');
+    if (widget.draftKey != null && draft['uid'] == widget.draftKey) {
+      _secret = draft['secret'] as String?;
+      _uri = draft['uri'] as String?;
+      _code.text = draft['code'] as String? ?? '';
+      _password.text = draft['password'] as String? ?? '';
+      _enabled = draft['enabled'] == true;
+      _activationUncertain = draft['uncertain'] == true;
+      _saved = draft['saved'] == true;
+      _resetUncertain = draft['resetUncertain'] == true;
+      _recoveryCodes = (draft['recovery'] as List?)?.cast<String>();
+      _busy = false;
+    }
+    _code.addListener(_saveDraft);
+    _password.addListener(_saveDraft);
+    if (_uri == null && !_enabled) _setup(restart: widget.restartSetup);
+  }
+
+  void _saveDraft() {
+    if (widget.draftKey == null) return;
+    AuthDraft.write('mfa', {
+      'uid': widget.draftKey,
+      'secret': _secret,
+      'uri': _uri,
+      'code': _code.text,
+      if (widget.password.isEmpty && !_enabled) 'password': _password.text,
+      'enabled': _enabled,
+      'uncertain': _activationUncertain,
+      'saved': _saved,
+      'recovery': _recoveryCodes,
+      'resetUncertain': _resetUncertain,
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) {
+      CredentialAutofillScope.sync();
+      _saveDraft();
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _code.dispose();
+    _password.dispose();
     super.dispose();
   }
 
@@ -62,17 +128,31 @@ class _MfaEnrollmentState extends State<MfaEnrollment> {
       ? error.message
       : context.tr('Connexion au serveur impossible. Veuillez réessayer.');
 
-  Future<void> _setup() async {
+  String get _setupPassword =>
+      widget.password.isNotEmpty ? widget.password : _password.text;
+
+  Future<void> _setup({bool restart = false}) async {
     setState(() {
       _busy = true;
       _error = null;
       _secret = null;
       _uri = null;
+      _keyCopied = false;
       _code.clear();
     });
     try {
+      if (widget.requiredEnrollment || widget.draftKey != null) {
+        final status = await _request('auth/mfa');
+        if (!mounted) return;
+        if (status['enabled'] == true) {
+          _acceptEnabled(null);
+          return;
+        }
+      }
+      if (_setupPassword.isEmpty) return;
       final data = await _request('auth/mfa/setup', {
-        'password': widget.password,
+        'password': _setupPassword,
+        'restart': restart,
       });
       if (!mounted) return;
       setState(() {
@@ -80,6 +160,7 @@ class _MfaEnrollmentState extends State<MfaEnrollment> {
         _uri = data['uri'] as String;
         _code.clear();
       });
+      _saveDraft();
     } catch (error) {
       if (mounted) setState(() => _error = _message(error));
     } finally {
@@ -94,9 +175,11 @@ class _MfaEnrollmentState extends State<MfaEnrollment> {
       _secret = null;
       _uri = null;
       _code.clear();
+      _password.clear();
       _recoveryCodes = codes;
     });
     widget.onEnabled();
+    _saveDraft();
     FocusManager.instance.primaryFocus?.unfocus();
   }
 
@@ -108,9 +191,10 @@ class _MfaEnrollmentState extends State<MfaEnrollment> {
       _activationUncertain = true;
       _error = null;
     });
+    _saveDraft();
     try {
       final data = await _request('auth/mfa/enable', {
-        'password': widget.password,
+        'password': _setupPassword,
         'code': _code.text.trim(),
       });
       if (!mounted) return;
@@ -142,6 +226,7 @@ class _MfaEnrollmentState extends State<MfaEnrollment> {
           _busy = false;
           _enabling = false;
         });
+      _saveDraft();
     }
   }
 
@@ -162,11 +247,13 @@ class _MfaEnrollmentState extends State<MfaEnrollment> {
       if (mounted) setState(() => _error = _message(error));
     } finally {
       if (mounted) setState(() => _busy = false);
+      _saveDraft();
     }
   }
 
   Future<void> _finish() async {
-    if (_enabling || _finishing || _activationUncertain) return;
+    if (_enabling || _finishing || _activationUncertain || _resetUncertain)
+      return;
     setState(() {
       _finishing = true;
       _error = null;
@@ -182,8 +269,12 @@ class _MfaEnrollmentState extends State<MfaEnrollment> {
 
   Future<void> _copy(String value, String confirmation) async {
     try {
-      await Clipboard.setData(ClipboardData(text: value));
+      await copyAppText(value);
       if (!mounted) return;
+      setState(() {
+        _error = null;
+        if (value == _secret) _keyCopied = true;
+      });
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text(context.tr(confirmation))));
@@ -197,12 +288,171 @@ class _MfaEnrollmentState extends State<MfaEnrollment> {
     }
   }
 
+  Future<void> _confirmRestart() async {
+    if (_busy || _finishing || widget.onReset == null) return;
+    final needsPassword = widget.password.isEmpty;
+    final form = GlobalKey<FormState>();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(context.tr('Revenir à la configuration A2F ?')),
+        content: SingleChildScrollView(
+          child: Form(
+            key: form,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  context.tr(
+                    'Vous devrez reconfigurer l’A2F. La clé actuelle et vos codes de secours seront invalidés. De nouveaux codes seront générés après la réactivation.',
+                  ),
+                ),
+                if (needsPassword) ...[
+                  const SizedBox(height: 16),
+                  authTextFormField(
+                    controller: _password,
+                    obscureText: true,
+                    autofillHints: const [AutofillHints.password],
+                    validator: (value) => value == null || value.isEmpty
+                        ? context.tr('Ce champ est requis.')
+                        : null,
+                    decoration: InputDecoration(
+                      labelText: context.tr('Mot de passe'),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: Text(context.tr('Annuler')),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (form.currentState!.validate())
+                Navigator.pop(dialogContext, true);
+            },
+            child: Text(context.tr('Reconfigurer l’A2F')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final wasUncertain = _resetUncertain;
+    setState(() {
+      _busy = true;
+      _resetUncertain = true;
+      _error = null;
+    });
+    _saveDraft();
+    try {
+      final result = await _request('auth/registration/mfa/restart', {
+        'password': _setupPassword,
+      });
+      if (!mounted) return;
+      setState(() {
+        _enabled = false;
+        _resetUncertain = false;
+        _activationUncertain = false;
+        _saved = false;
+        _keyCopied = false;
+        _secret = result['secret'] as String;
+        _uri = result['uri'] as String;
+        _recoveryCodes = null;
+        _code.clear();
+      });
+      widget.onReset!();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = _message(error);
+        if (!wasUncertain &&
+            error is ApiException &&
+            [
+              'invalid-credentials',
+              'registration-complete',
+            ].contains(error.code)) {
+          _resetUncertain = false;
+        }
+      });
+    } finally {
+      if (mounted) {
+        setState(() => _busy = false);
+        _saveDraft();
+      }
+    }
+  }
+
+  Widget _navigationActions() {
+    final disabled = _enabling || _finishing || _activationUncertain;
+    final actions = <Widget>[
+      if (widget.onBack != null)
+        OutlinedButton.icon(
+          style: OutlinedButton.styleFrom(minimumSize: const Size(0, 48)),
+          onPressed: disabled ? null : widget.onBack,
+          icon: const Icon(Icons.arrow_back_rounded, size: 18),
+          label: Text(context.tr('Retour')),
+        ),
+      if (!widget.requiredEnrollment)
+        TextButton.icon(
+          style: TextButton.styleFrom(minimumSize: const Size(0, 48)),
+          onPressed: disabled ? null : _finish,
+          icon: const Icon(Icons.arrow_forward_rounded, size: 18),
+          iconAlignment: IconAlignment.end,
+          label: Text(context.tr('Passer')),
+        ),
+    ];
+    if (actions.isEmpty) return const SizedBox.shrink();
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final stacked =
+            constraints.maxWidth < 300 &&
+            MediaQuery.textScalerOf(context).scale(14) > 18;
+        if (stacked) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (var i = 0; i < actions.length; i++) ...[
+                if (i > 0) const SizedBox(height: 8),
+                actions[i],
+              ],
+            ],
+          );
+        }
+        return Row(
+          children: [
+            for (var i = 0; i < actions.length; i++) ...[
+              if (i > 0) const SizedBox(width: 12),
+              Expanded(child: actions[i]),
+            ],
+          ],
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       if (_busy || _finishing) const LinearProgressIndicator(),
-      if (_enabled) ...[
+      if (_resetUncertain) ...[
+        Text(
+          context.tr(
+            'La réinitialisation n’a pas pu être confirmée. Réessayez avant de poursuivre.',
+          ),
+          style: const TextStyle(height: 1.5),
+        ),
+        const SizedBox(height: 16),
+        FilledButton.icon(
+          onPressed: _busy ? null : _confirmRestart,
+          icon: const Icon(Icons.refresh),
+          label: Text(context.tr('Réessayer')),
+        ),
+      ] else if (_enabled) ...[
         Icon(
           Icons.verified_user_outlined,
           size: 40,
@@ -235,7 +485,7 @@ class _MfaEnrollmentState extends State<MfaEnrollment> {
               border: Border.all(color: Theme.of(context).colorScheme.outline),
               borderRadius: BorderRadius.circular(12),
             ),
-            child: SelectableText(
+            child: authSelectableText(
               _recoveryCodes!.join('\n'),
               key: const ValueKey('mfa-recovery-codes'),
               textAlign: TextAlign.center,
@@ -256,86 +506,135 @@ class _MfaEnrollmentState extends State<MfaEnrollment> {
               controlAffinity: ListTileControlAffinity.leading,
               onChanged: _finishing
                   ? null
-                  : (value) => setState(() => _saved = value ?? false),
+                  : (value) {
+                      setState(() => _saved = value ?? false);
+                      _saveDraft();
+                    },
               title: Text(context.tr('J’ai sauvegardé mes codes')),
             ),
           ),
         ],
         const SizedBox(height: 16),
-        FilledButton(
-          onPressed: _finishing || (_recoveryCodes != null && !_saved)
+        AuthStepActions(
+          label: context.tr(widget.finishLabel),
+          showBack: widget.onReset != null,
+          onBack: _busy || _finishing ? null : _confirmRestart,
+          busy: _finishing,
+          onNext: _busy || _finishing || (_recoveryCodes != null && !_saved)
               ? null
               : _finish,
-          child: Text(context.tr('Accéder à mon espace')),
         ),
       ] else ...[
         Text(
           context.tr(
-            'Ajoutez MySold dans votre application d’authentification avec ce QR code ou la clé manuelle.',
+            'Scannez le QR code ou copiez la clé dans votre application d’authentification.',
           ),
-          style: const TextStyle(height: 1.6),
+          style: TextStyle(
+            height: 1.5,
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
         ),
         if (_uri != null) ...[
           const SizedBox(height: 20),
-          TotpQrCode(key: const ValueKey('mfa-qr'), uri: _uri!),
-          const SizedBox(height: 16),
-          Text(
-            context.tr('Clé de configuration'),
-            style: const TextStyle(fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 8),
-          SelectableText(
-            _secret!,
-            key: const ValueKey('mfa-secret'),
-            style: const TextStyle(height: 1.6),
-            textAlign: TextAlign.center,
-          ),
-          TextButton.icon(
-            onPressed: () => _copy(_secret!, 'Clé copiée'),
-            icon: const Icon(Icons.copy_outlined, size: 18),
-            label: Text(context.tr('Copier la clé')),
-          ),
-          const SizedBox(height: 12),
-          Text(
-            context.tr(
-              'Saisissez le code à 6 chiffres de votre authentificateur pour confirmer l’activation. Cette configuration expire après 10 minutes.',
+          Center(
+            child: Container(
+              constraints: const BoxConstraints(maxWidth: 232),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: Theme.of(context).colorScheme.outlineVariant,
+                ),
+              ),
+              child: TotpQrCode(key: const ValueKey('mfa-qr'), uri: _uri!),
             ),
-            style: const TextStyle(height: 1.6),
           ),
           const SizedBox(height: 16),
+          InputDecorator(
+            key: const ValueKey('mfa-secret-field'),
+            decoration: InputDecoration(
+              labelText: context.tr('Clé de configuration'),
+              contentPadding: const EdgeInsets.fromLTRB(14, 14, 4, 14),
+              suffixIcon: IconButton(
+                key: const ValueKey('copy-mfa-secret'),
+                tooltip: context.tr('Copier la clé'),
+                onPressed: _busy || _finishing
+                    ? null
+                    : () => _copy(_secret!, 'Clé copiée'),
+                icon: Icon(
+                  _keyCopied ? Icons.check_rounded : Icons.copy_outlined,
+                  size: 20,
+                ),
+                color: _keyCopied
+                    ? Theme.of(context).colorScheme.primary
+                    : null,
+              ),
+            ),
+            child: authSelectableText(
+              _secret!,
+              key: const ValueKey('mfa-secret'),
+              style: const TextStyle(
+                fontFamily: 'monospace',
+                fontSize: 14,
+                height: 1.5,
+              ),
+            ),
+          ),
+          const SizedBox(height: 20),
           Form(
             key: _form,
-            child: TextFormField(
+            child: KeyedSubtree(
               key: const ValueKey('enrollment-mfa-code'),
-              controller: _code,
-              enabled: !_busy && !_finishing && !_activationUncertain,
-              keyboardType: TextInputType.number,
-              inputFormatters: [
-                FilteringTextInputFormatter.digitsOnly,
-                LengthLimitingTextInputFormatter(6),
-              ],
-              autofillHints: const [AutofillHints.oneTimeCode],
-              autocorrect: false,
-              enableSuggestions: false,
-              textInputAction: TextInputAction.done,
-              onFieldSubmitted: (_) => _enable(),
-              validator: (value) => RegExp(r'^[0-9]{6}$').hasMatch(value ?? '')
-                  ? null
-                  : context.tr('Saisissez un code à 6 chiffres.'),
-              decoration: InputDecoration(
-                labelText: context.tr('Code à 6 chiffres'),
-                prefixIcon: const Icon(Icons.password_outlined),
+              child: authTextFormField(
+                key: _codeKey,
+                controller: _code,
+                onTapAlwaysCalled: true,
+                onTap: () => requestAuthKeyboard(_codeKey),
+                enabled: !_busy && !_finishing && !_activationUncertain,
+                keyboardType: TextInputType.number,
+                inputFormatters: [
+                  FilteringTextInputFormatter.digitsOnly,
+                  LengthLimitingTextInputFormatter(6),
+                ],
+                autofillHints: const [AutofillHints.oneTimeCode],
+                autocorrect: false,
+                enableSuggestions: false,
+                textInputAction: TextInputAction.done,
+                onFieldSubmitted: (_) => _enable(),
+                validator: (value) =>
+                    RegExp(r'^[0-9]{6}$').hasMatch(value ?? '')
+                    ? null
+                    : context.tr('Saisissez un code à 6 chiffres.'),
+                decoration: InputDecoration(
+                  labelText: context.tr('Code à 6 chiffres'),
+                  helperText: context.tr('Configuration valable 10 minutes.'),
+                  helperMaxLines: 2,
+                  prefixIcon: const Icon(Icons.password_outlined),
+                ),
               ),
             ),
           ),
           const SizedBox(height: 20),
           FilledButton.icon(
+            style: FilledButton.styleFrom(
+              minimumSize: const Size.fromHeight(52),
+            ),
             onPressed: _busy || _finishing
                 ? null
                 : _activationUncertain
                 ? _checkActivation
                 : _enable,
-            icon: const Icon(Icons.verified_user_outlined, size: 20),
+            icon: _enabling
+                ? SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Theme.of(context).colorScheme.onPrimary,
+                    ),
+                  )
+                : const Icon(Icons.verified_user_outlined, size: 20),
             label: Text(
               context.tr(
                 _activationUncertain
@@ -345,34 +644,42 @@ class _MfaEnrollmentState extends State<MfaEnrollment> {
             ),
           ),
         ],
-        TextButton(
-          onPressed: _busy || _finishing || _activationUncertain
-              ? null
-              : _setup,
-          child: Text(
-            context.tr(
-              _uri == null ? 'Réessayer' : 'Recommencer la configuration',
+        if (widget.password.isEmpty && !_enabled) ...[
+          const SizedBox(height: 12),
+          authTextFormField(
+            key: _passwordKey,
+            controller: _password,
+            onTapAlwaysCalled: true,
+            onTap: () => requestAuthKeyboard(_passwordKey),
+            obscureText: true,
+            autofillHints: const [AutofillHints.password],
+            decoration: InputDecoration(labelText: context.tr('Mot de passe')),
+          ),
+        ],
+        if (_uri == null)
+          TextButton(
+            onPressed: _busy || _finishing || _activationUncertain
+                ? null
+                : () => _setup(restart: widget.restartSetup),
+            child: Text(context.tr('Réessayer')),
+          ),
+        const SizedBox(height: 12),
+        _navigationActions(),
+        if (!widget.requiredEnrollment)
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Text(
+              context.tr(
+                'Sans A2F, votre compte est moins protégé. Vous pourrez l’activer dans les paramètres.',
+              ),
+              style: TextStyle(
+                color: Theme.of(context).colorScheme.error,
+                height: 1.5,
+                fontSize: 12,
+              ),
+              textAlign: TextAlign.center,
             ),
           ),
-        ),
-        const SizedBox(height: 8),
-        OutlinedButton(
-          onPressed: _enabling || _finishing || _activationUncertain
-              ? null
-              : _finish,
-          child: Text(context.tr('Passer pour le moment')),
-        ),
-        const SizedBox(height: 10),
-        Text(
-          context.tr(
-            'Cette étape est facultative. Vous pourrez activer la 2FA dans les paramètres.',
-          ),
-          style: TextStyle(
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-            height: 1.5,
-          ),
-          textAlign: TextAlign.center,
-        ),
       ],
       if (_error != null) ...[
         const SizedBox(height: 16),

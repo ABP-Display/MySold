@@ -5,13 +5,12 @@ import secrets
 from datetime import timedelta
 from flask import jsonify, request
 from werkzeug.security import generate_password_hash, check_password_hash
-import totp
 from phone_number import normalize_phone, mask_phone
 from encryption import read_master
 
 
 def configure_recovery(app, connect, body, credentials, Problem, rate_limit,
-                       load, load_factor, now, digest):
+                       load, load_factor, now, digest, consume_mfa_code):
     unavailable = 'Vérification impossible. Contactez l’administrateur de cette instance.'
     expired = 'Vérification expirée. Recommencez la récupération.'
 
@@ -112,10 +111,9 @@ def configure_recovery(app, connect, body, credentials, Problem, rate_limit,
         with connect() as db:
             user, token = ticket(db, data, 'totp')
             factor = load_factor(db, user['id']) if user else None
-            counter = totp.verify(factor['secret'], data.get('code'), factor['last_counter']) if factor and factor['secret'] else None
-            if counter is None:
+            if not (user and factor and factor['secret']
+                    and consume_mfa_code(db, user['id'], factor, data.get('code'))):
                 raise Problem('Code incorrect ou déjà utilisé.', 'invalid-mfa', 401)
-            db.execute('UPDATE mfa SET last_counter=%s WHERE user_id=%s', (counter, user['id']))
             db.execute('DELETE FROM password_challenges WHERE token_hash=%s', (digest(token),))
             return jsonify(challenge=issue(db, user))
 

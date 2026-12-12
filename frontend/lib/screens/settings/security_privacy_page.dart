@@ -1,11 +1,16 @@
 import 'package:mysold/widgets/credential_autofill.dart';
+import 'package:mysold/widgets/auth_text_field.dart';
+import 'package:mysold/widgets/account_autofill_group.dart';
 import 'package:mysold/screens/settings/mfa_settings_page.dart';
 import 'package:mysold/widgets/app_design.dart';
 import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:mysold/data/document_store.dart';
-import 'package:crypto/crypto.dart';
+import 'package:mysold/data/api_client.dart';
+import 'account_credentials_page.dart';
+import 'pin_settings_page.dart';
+import 'package:mysold/widgets/settings/security_privacy_content.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:file_saver/file_saver.dart';
 import 'package:mysold/data/local_auth.dart';
@@ -21,7 +26,6 @@ import 'package:mysold/login_page.dart';
 import 'package:mysold/providers/user_data_provider.dart';
 import 'package:mysold/services/security_gate.dart';
 import 'package:mysold/screens/settings/legal_document_page.dart';
-import 'package:mysold/widgets/account_autofill_group.dart';
 
 int _compareImportDocuments(_ImportDocument a, _ImportDocument b) {
   const collections = [
@@ -53,13 +57,12 @@ class _SecurityPrivacyPageState extends State<SecurityPrivacyPage> {
   String _frequency = 'never';
   int _lockDelayMinutes = 0;
   bool _isLoading = true;
-  bool _isSaving = false;
   bool _isExporting = false;
   bool _isImporting = false;
   bool _isDeleting = false;
 
-  final _pinCtrl = TextEditingController();
-  final _confirmPinCtrl = TextEditingController();
+  bool? _mfaEnabled;
+  String? _loadError;
 
   static const _exportCollections = [
     'accounts',
@@ -83,90 +86,48 @@ class _SecurityPrivacyPageState extends State<SecurityPrivacyPage> {
     _load();
   }
 
-  @override
-  void dispose() {
-    _pinCtrl.dispose();
-    _confirmPinCtrl.dispose();
-    super.dispose();
-  }
-
-  String _hashPin(String pin) {
-    return sha256.convert(utf8.encode(pin)).toString();
-  }
-
   Future<void> _load() async {
-    final ref = _userRef;
-    if (ref == null) {
-      if (mounted) setState(() => _isLoading = false);
-      return;
-    }
-
-    final data = (await ref.get()).data() ?? {};
-    final policy = PinLockPolicy(
-      data['reconnectionFrequency'],
-      data['lockDelayMinutes'],
-    );
-    if (!mounted) return;
     setState(() {
-      _frequency = policy.frequency;
-      _lockDelayMinutes = policy.minutes;
-      _isLoading = false;
+      _isLoading = true;
+      _loadError = null;
     });
-  }
-
-  Future<void> _saveSecurity() async {
-    final authorized = await SecurityGate.requestPin(
-      context,
-      title: context.tr('Securite'),
-      message: context.tr('Confirmez votre PIN avant de modifier la securite.'),
-    );
-    if (!authorized || !mounted) return;
-
-    final ref = _userRef;
-    if (ref == null) return;
-
-    final pin = _pinCtrl.text.trim();
-    final confirmPin = _confirmPinCtrl.text.trim();
-
-    final update = <String, dynamic>{
-      'reconnectionFrequency': _frequency,
-      'lockDelayMinutes': _lockDelayMinutes,
-      'updatedAt': FieldValue.serverTimestamp(),
-    };
-
-    if (pin.isNotEmpty || confirmPin.isNotEmpty) {
-      if (!RegExp(r'^[0-9]{6}$').hasMatch(pin) || pin != confirmPin) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              context.tr('Le PIN doit faire 6 chiffres identiques'),
-            ),
+    try {
+      final ref = _userRef;
+      if (ref == null) return;
+      final data = (await ref.get()).data() ?? {};
+      final status = await ApiClient.instance.request('auth/mfa');
+      final policy = PinLockPolicy(
+        data['reconnectionFrequency'],
+        data['lockDelayMinutes'],
+      );
+      if (mounted)
+        setState(() {
+          _frequency = policy.frequency;
+          _lockDelayMinutes = policy.minutes;
+          _mfaEnabled = status['enabled'] == true;
+        });
+    } catch (_) {
+      if (mounted)
+        setState(
+          () => _loadError = context.tr(
+            'Connexion au serveur impossible. Veuillez réessayer.',
           ),
         );
-        return;
-      }
-      update['pin'] = _hashPin(pin);
-    }
-
-    setState(() => _isSaving = true);
-    try {
-      await ref.set(update, SetOptions(merge: true));
-      if (!mounted) return;
-      _pinCtrl.clear();
-      _confirmPinCtrl.clear();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(context.tr('Parametres de securite enregistres')),
-        ),
-      );
-    } catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('${context.tr('Erreur')} : $error')),
-      );
     } finally {
-      if (mounted) setState(() => _isSaving = false);
+      if (mounted) setState(() => _isLoading = false);
     }
+  }
+
+  Future<void> _edit(Widget page) async {
+    final saved = await Navigator.of(
+      context,
+    ).push<bool>(MaterialPageRoute(builder: (_) => page));
+    if (!mounted) return;
+    if (saved == true)
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.tr('Modifications enregistrées.'))),
+      );
+    await _load();
   }
 
   Future<void> _exportUserData() async {
@@ -569,22 +530,6 @@ class _SecurityPrivacyPageState extends State<SecurityPrivacyPage> {
         .join(',');
   }
 
-  Future<void> _deleteCollection(
-    DocumentReference<Map<String, dynamic>> ref,
-    String collection,
-  ) async {
-    while (true) {
-      final snapshot = await ref.collection(collection).limit(400).get();
-      if (snapshot.docs.isEmpty) return;
-
-      final batch = DocumentStore.instance.batch();
-      for (final doc in snapshot.docs) {
-        batch.delete(doc.reference);
-      }
-      await batch.commit();
-    }
-  }
-
   Future<String?> _askDeletionPassword() {
     final passwordCtrl = TextEditingController();
     return showDialog<String>(
@@ -600,7 +545,7 @@ class _SecurityPrivacyPageState extends State<SecurityPrivacyPage> {
               name: 'password',
               autocomplete: 'current-password',
               obscure: true,
-              child: TextField(
+              child: authTextFormField(
                 controller: passwordCtrl,
                 autofocus: true,
                 obscureText: true,
@@ -611,7 +556,7 @@ class _SecurityPrivacyPageState extends State<SecurityPrivacyPage> {
                   labelText: dialogContext.tr('Mot de passe'),
                   prefixIcon: const Icon(Icons.lock_outline),
                 ),
-                onSubmitted: (_) {
+                onFieldSubmitted: (_) {
                   CredentialAutofillScope.sync();
                   Navigator.pop(dialogContext, passwordCtrl.text);
                 },
@@ -788,304 +733,60 @@ class _SecurityPrivacyPageState extends State<SecurityPrivacyPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    if (_isLoading) {
-      return Scaffold(
-        appBar: appPageBar(
-          context,
-          title: Text(context.tr('Sécurité et confidentialité')),
-        ),
-        body: const Center(child: CircularProgressIndicator()),
-      );
-    }
-
-    return Scaffold(
-      appBar: appPageBar(
-        context,
-        title: Text(context.tr('Sécurité et confidentialité')),
-      ),
-      body: ListView(
-        dragStartBehavior: DragStartBehavior.down,
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
-        children: [
-          _Panel(
-            icon: Icons.lock_outline,
-            title: context.tr('Sécurité de l’application'),
-            child: AccountAutofillGroup(
-              username: LocalAuth.instance.currentUser?.email ?? '',
+  Widget build(BuildContext context) => Scaffold(
+    appBar: appPageBar(
+      context,
+      title: Text(context.tr('Sécurité et confidentialité')),
+    ),
+    body: _isLoading
+        ? const Center(child: CircularProgressIndicator())
+        : _loadError != null
+        ? Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
               child: Column(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  DropdownButtonFormField<String>(
-                    initialValue: _frequency,
-                    isExpanded: true,
-                    decoration: InputDecoration(
-                      labelText: context.tr('Demande du PIN'),
-                      prefixIcon: const Icon(Icons.lock_clock_outlined),
-                    ),
-                    items: [
-                      DropdownMenuItem(
-                        value: 'never',
-                        child: Text(context.tr('Jamais')),
-                      ),
-                      DropdownMenuItem(
-                        value: 'always',
-                        child: Text(context.tr('Toujours')),
-                      ),
-                    ],
-                    onChanged: _isSaving
-                        ? null
-                        : (value) {
-                            if (value != null)
-                              setState(() => _frequency = value);
-                          },
-                  ),
-                  if (_frequency == 'always') ...[
-                    const SizedBox(height: 14),
-                    DropdownButtonFormField<int>(
-                      initialValue: _lockDelayMinutes,
-                      isExpanded: true,
-                      decoration: InputDecoration(
-                        labelText: context.tr('Delai avant verrouillage'),
-                        prefixIcon: const Icon(Icons.timer_outlined),
-                      ),
-                      items: [
-                        for (final delay in PinLockPolicy.delays.entries)
-                          DropdownMenuItem(
-                            value: delay.key,
-                            child: Text(context.tr(delay.value)),
-                          ),
-                      ],
-                      onChanged: _isSaving
-                          ? null
-                          : (value) {
-                              if (value != null) {
-                                setState(() => _lockDelayMinutes = value);
-                              }
-                            },
-                    ),
-                  ],
-                  const SizedBox(height: 14),
-                  TextField(
-                    controller: _pinCtrl,
-                    autofillHints: AccountAutofillGroup.pinHints,
-                    autocorrect: false,
-                    enableSuggestions: false,
-                    maxLength: 6,
-                    obscureText: true,
-                    keyboardType: TextInputType.number,
-                    decoration: InputDecoration(
-                      labelText: context.tr('Nouveau PIN'),
-                      prefixIcon: const Icon(Icons.pin_outlined),
-                      counterText: '',
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  TextField(
-                    controller: _confirmPinCtrl,
-                    autofillHints: AccountAutofillGroup.pinHints,
-                    autocorrect: false,
-                    enableSuggestions: false,
-                    maxLength: 6,
-                    obscureText: true,
-                    keyboardType: TextInputType.number,
-                    decoration: InputDecoration(
-                      labelText: context.tr('Confirmer le PIN'),
-                      prefixIcon: const Icon(Icons.verified_user_outlined),
-                      counterText: '',
-                    ),
-                  ),
+                  Text(_loadError!, textAlign: TextAlign.center),
                   const SizedBox(height: 16),
-                  FilledButton.icon(
-                    onPressed: _isSaving ? null : _saveSecurity,
-                    icon: _isSaving
-                        ? const SizedBox(
-                            height: 18,
-                            width: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.check),
-                    label: Text(context.tr('Enregistrer')),
+                  OutlinedButton(
+                    onPressed: _load,
+                    child: Text(context.tr('Réessayer')),
                   ),
                 ],
               ),
             ),
-          ),
-          const SizedBox(height: 16),
-          _Panel(
-            icon: Icons.verified_user_outlined,
-            title: context.tr('Double authentification'),
-            child: _ActionRow(
-              icon: Icons.phonelink_lock_outlined,
-              title: context.tr('Authentificateur TOTP'),
-              subtitle: context.tr(
-                'Configurer l’authentificateur et les codes de secours.',
-              ),
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const MfaSettingsPage()),
+          )
+        : SecurityPrivacyContent(
+            email: LocalAuth.instance.currentUser?.email ?? '',
+            pinSummary: _frequency == 'always'
+                ? context.tr('Toujours') +
+                      ' · ' +
+                      context.tr(PinLockPolicy.delays[_lockDelayMinutes]!)
+                : context.tr('À la reconnexion uniquement'),
+            mfaEnabled: _mfaEnabled,
+            onPassword: () => _edit(
+              const AccountCredentialsPage(
+                credential: AccountCredential.password,
               ),
             ),
-          ),
-          const SizedBox(height: 16),
-          _Panel(
-            icon: Icons.policy_outlined,
-            title: context.tr('Documents légaux'),
-            child: Column(
-              children: [
-                _ActionRow(
-                  icon: Icons.description_outlined,
-                  title: context.tr('Conditions générales d’utilisation'),
-                  subtitle: context.tr(
-                    'Consulter les regles d utilisation de MySold',
-                  ),
-                  onTap: () => LegalDocument.terms.open(context),
-                ),
-                const Divider(height: 1),
-                _ActionRow(
-                  icon: Icons.privacy_tip_outlined,
-                  title: context.tr('Politique de confidentialité'),
-                  subtitle: context.tr(
-                    'Comprendre comment vos donnees sont utilisees',
-                  ),
-                  onTap: () => LegalDocument.privacy.open(context),
-                ),
-                const Divider(height: 1),
-                _ActionRow(
-                  icon: Icons.info_outline,
-                  title: context.tr('Mentions légales et cookies'),
-                  subtitle: context.tr('Informations de cette instance'),
-                  onTap: () => LegalDocument.notices.open(context),
-                ),
-              ],
+            onPin: () => _edit(const PinSettingsPage()),
+            onMfa: () => _edit(const MfaSettingsPage()),
+            onEmail: () => _edit(
+              const AccountCredentialsPage(credential: AccountCredential.email),
             ),
+            onTerms: () => LegalDocument.terms.open(context),
+            onPrivacy: () => LegalDocument.privacy.open(context),
+            onCookies: () => LegalDocument.cookies.open(context),
+            onNotices: () => LegalDocument.notices.open(context),
+            exporting: _isExporting,
+            importing: _isImporting,
+            deleting: _isDeleting,
+            onExport: _exportUserData,
+            onImport: _importUserData,
+            onDelete: _deleteAccountAndData,
           ),
-          const SizedBox(height: 16),
-          _Panel(
-            icon: Icons.manage_accounts_outlined,
-            title: context.tr('Mes donnees'),
-            child: Column(
-              children: [
-                _ActionRow(
-                  icon: Icons.file_download_outlined,
-                  title: context.tr('Exporter mes donnees'),
-                  subtitle: context.tr(
-                    'CSV des données personnelles, hors comptes partagés',
-                  ),
-                  loading: _isExporting,
-                  onTap: _isExporting ? null : _exportUserData,
-                ),
-                const Divider(height: 1),
-                _ActionRow(
-                  icon: Icons.upload_file_outlined,
-                  title: context.tr('Importer mes donnees'),
-                  subtitle: context.tr('Restaurer un export CSV MySold'),
-                  loading: _isImporting,
-                  onTap: _isImporting ? null : _importUserData,
-                ),
-                const Divider(height: 1),
-                _ActionRow(
-                  icon: Icons.delete_forever_outlined,
-                  title: context.tr('Supprimer mon compte et mes donnees'),
-                  subtitle: context.tr('Action irreversible avec confirmation'),
-                  destructive: true,
-                  loading: _isDeleting,
-                  onTap: _isDeleting ? null : _deleteAccountAndData,
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _Panel extends StatelessWidget {
-  final IconData icon;
-  final String title;
-  final Widget child;
-
-  const _Panel({required this.icon, required this.title, required this.child});
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: colorScheme.surface,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: colorScheme.outline.withValues(alpha: 0.30)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(icon, color: colorScheme.primary),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  title,
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          child,
-        ],
-      ),
-    );
-  }
-}
-
-class _ActionRow extends StatelessWidget {
-  final IconData icon;
-  final String title;
-  final String subtitle;
-  final VoidCallback? onTap;
-  final bool destructive;
-  final bool loading;
-
-  const _ActionRow({
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-    required this.onTap,
-    this.destructive = false,
-    this.loading = false,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final color = destructive ? Colors.redAccent : colorScheme.primary;
-    return Material(
-      color: Colors.transparent,
-      child: ListTile(
-        contentPadding: EdgeInsets.zero,
-        leading: Icon(icon, color: color),
-        title: Text(
-          title,
-          style: TextStyle(
-            fontWeight: FontWeight.w600,
-            color: destructive ? Colors.redAccent : null,
-          ),
-        ),
-        subtitle: Text(subtitle),
-        trailing: loading
-            ? const SizedBox(
-                height: 18,
-                width: 18,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
-            : const Icon(Icons.chevron_right),
-        onTap: onTap,
-      ),
-    );
-  }
+  );
 }
 
 class _ImportProgressPage extends StatefulWidget {
@@ -1694,7 +1395,7 @@ class _ImportProgressPageState extends State<_ImportProgressPage> {
                 style: Theme.of(dialogContext).textTheme.bodySmall?.copyWith(
                   color: Theme.of(
                     dialogContext,
-                  ).colorScheme.onSurface.withOpacity(0.55),
+                  ).colorScheme.onSurface.withValues(alpha: 0.55),
                 ),
               ),
               const SizedBox(height: 16),
@@ -1759,9 +1460,11 @@ class _ImportProgressPageState extends State<_ImportProgressPage> {
               Container(
                 padding: const EdgeInsets.all(18),
                 decoration: BoxDecoration(
-                  color: colors.surfaceVariant.withOpacity(0.28),
+                  color: colors.surfaceContainerHighest.withValues(alpha: 0.28),
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: colors.outline.withOpacity(0.12)),
+                  border: Border.all(
+                    color: colors.outline.withValues(alpha: 0.12),
+                  ),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1825,7 +1528,9 @@ class _ImportProgressPageState extends State<_ImportProgressPage> {
                 child: Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: colors.surfaceVariant.withOpacity(0.18),
+                    color: colors.surfaceContainerHighest.withValues(
+                      alpha: 0.18,
+                    ),
                     borderRadius: BorderRadius.circular(16),
                     border: Border.all(
                       color: colors.outline.withValues(alpha: 0.30),

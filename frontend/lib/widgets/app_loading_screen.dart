@@ -1,14 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:mysold/l10n/app_localizations.dart';
 
-/// Shared startup/data loading state, independent of the user's theme.
+/// Shared loading state follows the account theme; the logo keeps its black frame.
 class AppLoadingScreen extends StatelessWidget {
   const AppLoadingScreen({super.key});
 
   @override
   Widget build(BuildContext context) => Scaffold(
     key: const ValueKey('app-loading-screen'),
-    backgroundColor: Colors.black,
+    backgroundColor: Theme.of(context).scaffoldBackgroundColor,
     body: SafeArea(
       child: Center(
         child: Padding(
@@ -19,11 +19,26 @@ class AppLoadingScreen extends StatelessWidget {
               return Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Image.asset(
-                    'assets/icons/logo.png',
-                    width: compact ? 64 : 112,
-                    height: compact ? 64 : 112,
-                    semanticLabel: 'MySold',
+                  Container(
+                    key: const ValueKey('loading-logo-frame'),
+                    width: compact ? 80 : 128,
+                    height: compact ? 80 : 128,
+                    padding: EdgeInsets.all(compact ? 8 : 12),
+                    decoration: BoxDecoration(
+                      color: Colors.black,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: .16),
+                      ),
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(12),
+                      child: Image.asset(
+                        'assets/icons/logo.png',
+                        fit: BoxFit.contain,
+                        semanticLabel: 'MySold',
+                      ),
+                    ),
                   ),
                   SizedBox(height: compact ? 12 : 24),
                   RepaintBoundary(
@@ -32,8 +47,10 @@ class AppLoadingScreen extends StatelessWidget {
                       height: 28,
                       child: CircularProgressIndicator(
                         strokeWidth: 2.5,
-                        color: const Color(0xFFB2CFA6),
-                        backgroundColor: const Color(0xFF262626),
+                        color: Theme.of(context).colorScheme.primary,
+                        backgroundColor: Theme.of(
+                          context,
+                        ).colorScheme.outlineVariant,
                         value: MediaQuery.disableAnimationsOf(context)
                             ? .65
                             : null,
@@ -46,8 +63,8 @@ class AppLoadingScreen extends StatelessWidget {
                     child: Text(
                       context.tr('Chargement de vos données…'),
                       textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        color: Color(0xFFB8B8B8),
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
                         fontSize: 14,
                       ),
                     ),

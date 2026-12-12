@@ -5,6 +5,14 @@ from origin_policy import DEFAULT_APP_ORIGIN, is_allowed_origin
 
 
 class OriginPolicyTests(unittest.TestCase):
+    def test_explicit_lan_http_development_mode_still_requires_exact_private_origin(self):
+        origin = 'http://192.168.1.123:28086'
+        self.assertFalse(is_allowed_origin(origin, origin))
+        self.assertTrue(is_allowed_origin(origin, origin, allow_lan_http=True))
+        self.assertFalse(is_allowed_origin(origin, 'http://192.168.1.124:28086', allow_lan_http=True))
+        for value in ('http://example.test', 'http://8.8.8.8', 'http://203.0.113.1',
+                      'http://100.84.10.70', 'http://172.32.0.1', 'http://192.168.1.1.evil.test'):
+            self.assertFalse(is_allowed_origin(value, value, allow_lan_http=True))
     def test_default_localhost_and_public_domain(self):
         for origin in ('http://localhost:28080', 'https://mysold.ydoxide.fr'):
             with self.subTest(origin=origin):

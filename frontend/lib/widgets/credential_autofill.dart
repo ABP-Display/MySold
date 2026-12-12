@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'auth_text_field.dart';
 import 'credential_autofill_stub.dart'
     if (dart.library.js_interop) 'credential_autofill_web.dart'
     as platform;
@@ -14,7 +15,10 @@ class CredentialAutofillScope extends StatefulWidget {
 
   /// Some managers set DOM values without sending input/change. Read them at
   /// explicit form submission as well, before Flutter validates the form.
-  static void sync() => platform.syncCredentials();
+  static void sync() {
+    platform.syncCredentials();
+    syncAuthTextFields();
+  }
 
   @override
   State<CredentialAutofillScope> createState() =>
@@ -27,7 +31,7 @@ class _CredentialAutofillScopeState extends State<CredentialAutofillScope> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final active = TickerMode.of(context);
+    final active = TickerMode.valuesOf(context).enabled;
     platform.setCredentialScope(_id, active);
   }
 
@@ -86,6 +90,10 @@ class _CredentialAutofillFieldState extends State<CredentialAutofillField> {
   }
 
   void _register() {
+    if (usesNativeAuthInputs) {
+      platform.unregisterCredential(_id);
+      return;
+    }
     final scope = context
         .dependOnInheritedWidgetOfExactType<_CredentialScopeId>();
     assert(scope != null, 'Credentials need a CredentialAutofillScope.');
@@ -108,6 +116,7 @@ class _CredentialAutofillFieldState extends State<CredentialAutofillField> {
   }
 
   @override
-  Widget build(BuildContext context) =>
-      Semantics(container: true, identifier: _id, child: widget.child);
+  Widget build(BuildContext context) => usesNativeAuthInputs
+      ? widget.child
+      : Semantics(container: true, identifier: _id, child: widget.child);
 }

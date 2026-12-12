@@ -1,36 +1,40 @@
 import 'dart:convert';
-
 import 'package:crypto/crypto.dart';
-import 'package:mysold/widgets/legal_acceptance_notice.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:provider/provider.dart';
-
-import 'package:mysold/data/document_store.dart';
+import 'package:mysold/data/auth_draft.dart';
+import 'package:mysold/data/local_auth.dart';
+import 'package:mysold/data/api_client.dart';
+import 'package:mysold/data/pin_lock_policy.dart';
 import 'package:mysold/l10n/app_localizations.dart';
 import 'package:mysold/login_page.dart';
 import 'package:mysold/main.dart';
+import 'package:mysold/models/password_policy.dart';
 import 'package:mysold/providers/user_data_provider.dart';
 import 'package:mysold/screens/settings/currency_provider.dart';
 import 'package:mysold/screens/settings/language_provider.dart';
 import 'package:mysold/screens/settings/theme_settings.dart';
 import 'package:mysold/services/auth_service.dart';
-import 'package:mysold/screens/settings/legal_document_page.dart';
+import 'package:mysold/widgets/auth_keyboard.dart';
+import 'package:mysold/widgets/auth_text_field.dart';
 import 'package:mysold/widgets/auth_layout.dart';
-import 'package:mysold/widgets/mfa_enrollment.dart';
+import 'package:mysold/widgets/auth_step_actions.dart';
 import 'package:mysold/widgets/account_autofill_group.dart';
 import 'package:mysold/widgets/credential_autofill.dart';
+import 'package:mysold/widgets/legal_acceptance_notice.dart';
+import 'package:mysold/widgets/mfa_enrollment.dart';
 
 class Register extends StatefulWidget {
   final MfaRequest? mfaRequest;
   const Register({super.key, this.mfaRequest});
-
   @override
   State<Register> createState() => _RegisterFlowState();
 }
 
-class _RegisterFlowState extends State<Register> {
-  final _forms = List.generate(3, (_) => GlobalKey<FormState>());
+class _RegisterFlowState extends State<Register> with WidgetsBindingObserver {
+  final _forms = List.generate(5, (_) => GlobalKey<FormState>());
   final _scrollController = ScrollController();
   final _firstName = TextEditingController();
   final _lastName = TextEditingController();
@@ -39,36 +43,172 @@ class _RegisterFlowState extends State<Register> {
   final _password = TextEditingController();
   final _confirmation = TextEditingController();
   final _pin = TextEditingController();
-  int _step = 0;
+  final _fieldKeys =
+      <TextEditingController, GlobalKey<FormFieldState<String>>>{};
   final _visitedSteps = <int>{0};
-  bool _busy = false;
-  bool _hidePassword = true;
-  bool _hideConfirmation = true;
-  bool _hidePin = true;
-  String? _error;
+  bool _restartMfa = false;
+  int _step = 0;
+  bool _busy = false, _completed = false, _restoring = false;
+  bool _hidePassword = true, _hideConfirmation = true, _hidePin = true;
+  bool _mfaEnabled = false, _mfaReviewed = false;
+  bool _legalAccepted = false;
+  String? _createdUid, _error;
   String _currency = CurrencyProvider.defaultCurrencyCode;
   String _language = LanguageProvider.defaultLanguageCode;
   String _theme = AppThemes.defaultThemeName;
-  String _reconnection = 'never';
+  String _reconnection = 'always';
+  int _lockDelay = 5;
+  ColorScheme get _colors => AppThemes.themeFor(_theme).colorScheme;
+  String _t(String key) => AppLocalizations(Locale(_language)).t(key);
+  Map<String, TextEditingController> get _controllers => {
+    'firstName': _firstName,
+    'lastName': _lastName,
+    'email': _email,
+    'phone': _phone,
+    'password': _password,
+    'confirmation': _confirmation,
+    'pin': _pin,
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    final draft = AuthDraft.read('register');
+    final user = LocalAuth.instance.currentUser;
+    if (user == null || draft['uid'] == null || draft['uid'] == user.uid) {
+      for (final entry in _controllers.entries) {
+        entry.value.text = draft[entry.key] as String? ?? '';
+      }
+      final oldStep = (draft['step'] as int? ?? 0).clamp(0, 4);
+      _step = draft['schema'] == 2 ? oldStep : [1, 2, 0, 3, 4][oldStep];
+      if (draft.isEmpty) _step = 0;
+      _currency = CurrencyProvider.optionForCode(
+        draft['currency'] as String?,
+      ).code;
+      _language = LanguageProvider.normalizeLanguageCode(
+        draft['language'] as String?,
+      );
+      _theme = AppThemes.normalizeThemeName(draft['theme']);
+      _reconnection = draft['reconnection'] == 'never' ? 'never' : 'always';
+      _lockDelay = PinLockPolicy(
+        _reconnection,
+        draft['lockDelay'] ?? 5,
+      ).minutes;
+      _createdUid = draft['uid'] as String?;
+      _mfaReviewed = draft['mfaReviewed'] == true;
+      _restartMfa = draft['restartMfa'] == true;
+      _legalAccepted = draft['legalAccepted'] == true;
+    }
+    if (user?.registrationPending == true) {
+      _createdUid = user!.uid;
+      _email.text = user.email;
+      if (_step < 2 || _step == 4 && !_mfaReviewed) _step = 3;
+      _restoreProfile();
+    } else if (_createdUid != null) {
+      AuthDraft.write('login', {
+        'email': _email.text,
+        'password': _password.text,
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _goToLogin();
+      });
+    } else if (_step >= 3) {
+      _step = 2;
+    }
+    final mfa = AuthDraft.read('mfa');
+    _mfaEnabled = mfa['uid'] == _createdUid && mfa['enabled'] == true;
+    _visitedSteps.addAll(List.generate(_step + 1, (i) => i));
+    for (final controller in _controllers.values) {
+      controller.addListener(_saveDraft);
+    }
+    _scrollController.addListener(_saveDraft);
+    AuthDraft.write('route', {'page': 'register'});
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _scrollController.hasClients) {
+        _scrollController.jumpTo(
+          ((draft['scroll'] as num?)?.toDouble() ?? 0).clamp(
+            0,
+            _scrollController.position.maxScrollExtent,
+          ),
+        );
+      }
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) {
+      CredentialAutofillScope.sync();
+      _saveDraft();
+    }
+  }
+
+  Future<void> _restoreProfile() async {
+    _restoring = true;
+    try {
+      final result = await context.read<AuthService>().registrationProfile();
+      if (!mounted) return;
+      final profile = Map<String, dynamic>.from(result['profile'] as Map);
+      setState(() {
+        for (final name in ['firstName', 'lastName', 'phone']) {
+          if (_controllers[name]!.text.isEmpty)
+            _controllers[name]!.text = profile[name] as String? ?? '';
+        }
+        final draft = AuthDraft.read('register');
+        if (!draft.containsKey('theme'))
+          _theme = AppThemes.normalizeThemeName(profile['theme']);
+        if (!draft.containsKey('language'))
+          _language = LanguageProvider.normalizeLanguageCode(
+            profile['languageCode'] as String?,
+          );
+        if (!draft.containsKey('currency'))
+          _currency = CurrencyProvider.optionForCode(
+            profile['currencyCode'] as String?,
+          ).code;
+      });
+    } catch (_) {
+      // The tab draft remains available when the server cannot be reached.
+    } finally {
+      _restoring = false;
+      if (mounted) _saveDraft();
+    }
+  }
+
+  void _saveDraft() {
+    if (_restoring || _completed) return;
+    AuthDraft.write('register', {
+      'schema': 2,
+      for (final entry in _controllers.entries) entry.key: entry.value.text,
+      'step': _step,
+      'uid': _createdUid,
+      'currency': _currency,
+      'language': _language,
+      'theme': _theme,
+      'reconnection': _reconnection,
+      'lockDelay': _lockDelay,
+      'mfaReviewed': _mfaReviewed,
+      'restartMfa': _restartMfa,
+      'legalAccepted': _legalAccepted,
+      'scroll': _scrollController.hasClients ? _scrollController.offset : 0,
+    });
+  }
 
   @override
   void dispose() {
-    _scrollController.dispose();
-    for (final controller in [
-      _firstName,
-      _lastName,
-      _email,
-      _phone,
-      _password,
-      _confirmation,
-      _pin,
-    ]) {
+    WidgetsBinding.instance.removeObserver(this);
+    for (final controller in _controllers.values) {
+      controller.removeListener(_saveDraft);
       controller.dispose();
     }
+    _scrollController.removeListener(_saveDraft);
+    _scrollController.dispose();
     super.dispose();
   }
 
   void _goToLogin() {
+    _saveDraft();
+    AuthDraft.write('route', {'page': 'login'});
     Navigator.of(
       context,
     ).pushReplacement(MaterialPageRoute(builder: (_) => const LoginPage()));
@@ -78,113 +218,189 @@ class _RegisterFlowState extends State<Register> {
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
       _step = step;
-      if (step < 3) _visitedSteps.add(step);
+      _visitedSteps.add(step);
       _error = null;
     });
     if (_scrollController.hasClients) _scrollController.jumpTo(0);
+    _saveDraft();
   }
 
-  void _continue() {
+  Map<String, dynamic> _profile({bool withPin = false}) => {
+    'firstName': _firstName.text.trim(),
+    'lastName': _lastName.text.trim(),
+    'phone': _phone.text.trim(),
+    'theme': AppThemes.normalizeThemeName(_theme),
+    'currency': CurrencyProvider.optionForCode(_currency).symbol,
+    'currencyCode': _currency,
+    'language': LanguageProvider.optionForCode(_language).name,
+    'languageCode': _language,
+    if (withPin) ...{
+      'pin': sha256.convert(utf8.encode(_pin.text)).toString(),
+      'reconnectionFrequency': _reconnection,
+      'lockDelayMinutes': _reconnection == 'always' ? _lockDelay : 0,
+    },
+  };
+
+  Future<void> _continue() async {
     CredentialAutofillScope.sync();
+    if (_step == 4 && !_legalAccepted) {
+      setState(
+        () => _error = _t(
+          'Acceptez les CGU, la politique de confidentialité et la politique relative aux cookies.',
+        ),
+      );
+      return;
+    }
     if (_busy || !_forms[_step].currentState!.validate()) return;
     if (_step < 2) {
       _changeStep(_step + 1);
-    } else {
-      _register();
+      return;
     }
+    if (_step == 2) {
+      await _prepareMfa();
+      return;
+    }
+    if (_step == 4) await _finishRegistration();
   }
 
-  Future<void> _register() async {
-    CredentialAutofillScope.sync();
-    if (_busy) return;
+  Future<void> _prepareMfa() async {
     setState(() {
       _busy = true;
       _error = null;
     });
-    var accountCreated = false;
     try {
-      final user = await context.read<AuthService>().signUp(
-        email: _email.text.trim(),
-        password: _password.text,
-        additionalData: {
-          'firstName': _firstName.text.trim(),
-          'lastName': _lastName.text.trim(),
-          'phone': _phone.text.trim(),
-          'pin': sha256.convert(utf8.encode(_pin.text)).toString(),
-          'theme': AppThemes.normalizeThemeName(_theme),
-          'currency': CurrencyProvider.optionForCode(_currency).symbol,
-          'currencyCode': _currency,
-          'language': LanguageProvider.optionForCode(_language).name,
-          'languageCode': _language,
-          'reconnectionFrequency': _reconnection,
-          'lockDelayMinutes': 0,
-          'createdAt': Timestamp.now(),
-        },
-      );
+      final auth = context.read<AuthService>();
+      var user =
+          _createdUid != null && auth.currentUser?.registrationPending == true
+          ? auth.currentUser
+          : await auth.resumeRegistration(_email.text);
+      if (user == null) {
+        user = await auth.signUp(
+          email: _email.text.trim(),
+          password: _password.text,
+          additionalData: _profile(),
+        );
+      } else if (_restartMfa) {
+        user = await auth.updatePendingCredentials(
+          _email.text.trim(),
+          _password.text,
+        );
+      }
       if (!mounted) return;
       if (user == null) {
         setState(
-          () => _error = context.tr(
+          () => _error = _t(
             'Impossible de créer ce compte. Vérifiez vos informations et réessayez.',
           ),
         );
         return;
       }
-      accountCreated = true;
+      _createdUid = user.uid;
+      _mfaReviewed = false;
       TextInput.finishAutofillContext();
       _changeStep(3);
-    } catch (_) {
-      if (!mounted) return;
-      if (accountCreated) {
-        // The account exists: do not offer a second registration attempt.
-        _goToLogin();
-      } else {
+    } catch (error) {
+      if (mounted)
         setState(
-          () => _error = context.tr(
-            'Connexion au serveur impossible. Veuillez réessayer.',
-          ),
+          () => _error = error is ApiException
+              ? _t(error.message)
+              : _t('Connexion au serveur impossible. Veuillez réessayer.'),
         );
-      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
   Future<void> _finishRegistration() async {
-    _password.clear();
-    _confirmation.clear();
-    final user = context.read<AuthService>().currentUser;
-    if (user == null) {
-      _goToLogin();
+    if (!_mfaReviewed) {
+      _changeStep(3);
       return;
     }
-    final references = context.read<UserDataProvider>();
-    references.setUser(user.uid);
-    await references.ensureReferences();
-    if (!mounted) return;
-    Navigator.of(
-      context,
-    ).pushReplacement(MaterialPageRoute(builder: (_) => const HomeScreen()));
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final auth = context.read<AuthService>();
+      final user = auth.currentUser;
+      if (user == null) {
+        _goToLogin();
+        return;
+      }
+      await auth.completeRegistration(
+        profile: _profile(withPin: true),
+        skipMfa: !_mfaEnabled,
+        legalAccepted: _legalAccepted,
+      );
+      if (!mounted) return;
+      _completed = true;
+      AuthDraft.clearAll();
+      AuthDraft.write('unlocked', {'uid': user.uid});
+      final references = context.read<UserDataProvider>();
+      references.setUser(user.uid);
+      await references.ensureReferences();
+      if (!mounted) return;
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(
+          builder: (_) =>
+              UserPreferencesLoader(user: user, child: const HomeScreen()),
+        ),
+        (_) => false,
+      );
+    } catch (error) {
+      if (mounted)
+        setState(
+          () => _error = error is ApiException
+              ? _t(error.message)
+              : _t('Connexion au serveur impossible. Veuillez réessayer.'),
+        );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   @override
-  Widget build(BuildContext context) => AuthScaffold(
-    scrollController: _scrollController,
-    formBuilder: (context, compact) => _formPanel(context, compact: compact),
+  Widget build(BuildContext context) => ColoredBox(
+    color: AppThemes.themeFor(_theme).scaffoldBackgroundColor,
+    child: Localizations.override(
+      context: context,
+      locale: Locale(_language),
+      delegates: const [
+        AppLocalizations.delegate,
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
+      child: AuthScaffold(
+        theme: AppThemes.themeFor(_theme),
+        headerIcon: [
+          Icons.tune,
+          Icons.person_outline,
+          Icons.lock_outline,
+          Icons.verified_user_outlined,
+          Icons.pin_outlined,
+        ][_step],
+        scrollController: _scrollController,
+        formBuilder: (context, compact) =>
+            _formPanel(context, compact: compact),
+      ),
+    ),
   );
 
   Widget _formPanel(BuildContext context, {required bool compact}) {
-    final titles = [
+    const titles = [
+      'À votre image',
       'Faisons connaissance',
       'Protégez votre espace',
-      'À votre image',
       'Double authentification',
+      'PIN et sécurité',
     ];
-    final descriptions = [
+    const descriptions = [
+      'Choisissez votre thème, votre langue et votre devise. Les changements s’appliquent immédiatement.',
       'Quelques informations pour créer votre profil.',
-      'Choisissez vos identifiants et votre code de verrouillage.',
-      'Ces préférences pourront être modifiées dans les paramètres.',
-      'Votre compte est créé. Ajoutez une protection supplémentaire.',
+      'Choisissez un mot de passe pour protéger votre compte.',
+      'Un code supplémentaire à chaque connexion.',
+      'Choisissez votre PIN et vos préférences de verrouillage avant de créer votre compte.',
     ];
     return Padding(
       padding: EdgeInsets.all(compact ? 22 : 40),
@@ -195,34 +411,12 @@ class _RegisterFlowState extends State<Register> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (compact) ...[const AuthBrand(), const SizedBox(height: 28)],
               _progress(),
-              const SizedBox(height: 30),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: AuthPalette.tint,
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: Icon(
-                    [
-                      Icons.person_outline,
-                      Icons.lock_outline,
-                      Icons.tune,
-                      Icons.verified_user_outlined,
-                    ][_step],
-                    color: AuthPalette.accent,
-                    size: 24,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 28),
               Text(
-                context.tr(titles[_step]),
-                style: const TextStyle(
-                  color: AuthPalette.text,
+                _t(titles[_step]),
+                style: TextStyle(
+                  color: _colors.onSurface,
                   fontSize: 27,
                   fontWeight: FontWeight.w600,
                   letterSpacing: -0.8,
@@ -230,153 +424,125 @@ class _RegisterFlowState extends State<Register> {
               ),
               const SizedBox(height: 8),
               Text(
-                context.tr(descriptions[_step]),
-                style: const TextStyle(
-                  color: AuthPalette.muted,
+                _t(descriptions[_step]),
+                style: TextStyle(
+                  color: _colors.onSurfaceVariant,
                   fontSize: 13,
                   height: 1.5,
                 ),
               ),
               const SizedBox(height: 26),
-              if (_step == 3)
-                MfaEnrollment(
-                  request: widget.mfaRequest,
-                  password: _password.text,
-                  onEnabled: () {
-                    _password.clear();
-                    _confirmation.clear();
-                  },
-                  onFinished: _finishRegistration,
-                )
-              else ...[
-                // Keep credentials mounted together until registration succeeds.
-                // Flutter can then expose a stable native form with its username
-                // on every step, including while the preferences are displayed.
-                for (var index = 0; index < 3; index++)
-                  if (_visitedSteps.contains(index))
-                    Offstage(
-                      offstage: _step != index,
-                      child: TickerMode(
-                        enabled: _step == index,
-                        child: Form(
-                          key: _forms[index],
-                          autovalidateMode: AutovalidateMode.onUserInteraction,
-                          child: AbsorbPointer(
-                            absorbing: _busy,
-                            child: switch (index) {
-                              0 => _profileFields(),
-                              1 => _securityFields(),
-                              _ => _preferences(),
-                            },
-                          ),
-                        ),
-                      ),
-                    )
-                  else
-                    const SizedBox.shrink(),
-                if (_error != null) ...[
-                  const SizedBox(height: 16),
-                  Semantics(
-                    liveRegion: true,
-                    child: Text(
-                      _error!,
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.error,
-                        height: 1.5,
-                      ),
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 28),
-                if (_step == 2) ...[
-                  LegalAcceptanceNotice(enabled: !_busy),
-                  const SizedBox(height: 12),
-                ],
-                FilledButton(
-                  onPressed: _busy ? null : _continue,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: AuthPalette.accent,
-                    foregroundColor: AuthPalette.background,
-                    minimumSize: const Size.fromHeight(48),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        if (_busy) ...[
-                          const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: AuthPalette.background,
+              for (var index = 0; index < 5; index++)
+                if (_visitedSteps.contains(index))
+                  Offstage(
+                    offstage: _step != index,
+                    child: TickerMode(
+                      enabled: _step == index,
+                      child: index == 3
+                          ? MfaEnrollment(
+                              draftKey: _createdUid,
+                              request: widget.mfaRequest,
+                              password: _password.text,
+                              finishLabel: 'Continuer',
+                              restartSetup: _restartMfa,
+                              onReset: () {
+                                setState(() {
+                                  _mfaEnabled = false;
+                                  _mfaReviewed = false;
+                                  _restartMfa = false;
+                                });
+                                _saveDraft();
+                              },
+                              onBack: !_mfaEnabled
+                                  ? () {
+                                      AuthDraft.clear("mfa");
+                                      _restartMfa = true;
+                                      _visitedSteps.remove(3);
+                                      _changeStep(2);
+                                    }
+                                  : null,
+                              onEnabled: () {
+                                _mfaEnabled = true;
+                                _saveDraft();
+                              },
+                              onFinished: () async {
+                                _mfaReviewed = true;
+                                _changeStep(4);
+                              },
+                            )
+                          : Form(
+                              key: _forms[index],
+                              autovalidateMode:
+                                  AutovalidateMode.onUserInteraction,
+                              child: AbsorbPointer(
+                                absorbing: _busy,
+                                child: switch (index) {
+                                  0 => _preferences(context),
+                                  1 => _profileFields(),
+                                  2 => _securityFields(),
+                                  _ => _pinFields(),
+                                },
+                              ),
                             ),
-                          ),
-                          const SizedBox(width: 10),
-                        ],
-                        Flexible(
-                          child: Text(
-                            context.tr(
-                              _busy
-                                  ? 'Création en cours…'
-                                  : _step == 2
-                                  ? 'Créer mon compte'
-                                  : 'Continuer',
-                            ),
-                            textAlign: TextAlign.center,
-                          ),
-                        ),
-                        if (!_busy) ...[
-                          const SizedBox(width: 10),
-                          const Icon(Icons.arrow_forward, size: 18),
-                        ],
-                      ],
                     ),
                   ),
-                ),
-                if (_step > 0)
-                  TextButton(
-                    onPressed: _busy ? null : () => _changeStep(_step - 1),
-                    child: Text(context.tr('Retour')),
+              if (_error != null) ...[
+                const SizedBox(height: 16),
+                Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    _error!,
+                    style: TextStyle(color: _colors.error, height: 1.5),
                   ),
-                const SizedBox(height: 18),
-                Wrap(
-                  alignment: WrapAlignment.center,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Text(
-                      context.tr('Déjà un compte ?'),
-                      style: const TextStyle(
-                        color: AuthPalette.muted,
-                        fontSize: 13,
-                      ),
-                    ),
-                    TextButton(
-                      onPressed: _busy ? null : _goToLogin,
-                      child: Text(context.tr('Se connecter')),
-                    ),
-                  ],
                 ),
               ],
-              const SizedBox(height: 10),
+              if (_step != 3) ...[
+                const SizedBox(height: 24),
+                if (_step == 4) ...[
+                  LegalAcceptanceNotice(
+                    enabled: !_busy,
+                    value: _legalAccepted,
+                    onChanged: (value) {
+                      setState(() {
+                        _legalAccepted = value;
+                        _error = null;
+                      });
+                      _saveDraft();
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                AuthStepActions(
+                  label: _t(
+                    _busy
+                        ? 'Création en cours…'
+                        : _step == 4
+                        ? 'Créer mon compte'
+                        : 'Continuer',
+                  ),
+                  busy: _busy,
+                  onNext: _busy || (_step == 4 && !_legalAccepted)
+                      ? null
+                      : _continue,
+                  showBack: _step > 0,
+                  onBack: _busy ? null : () => _changeStep(_step - 1),
+                ),
+              ],
+              const SizedBox(height: 16),
               Wrap(
                 alignment: WrapAlignment.center,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  TextButton(
-                    onPressed: _busy
-                        ? null
-                        : () => LegalDocument.terms.open(context),
-                    child: Text(context.tr('CGU')),
+                  Text(
+                    _t('Déjà un compte ?'),
+                    style: TextStyle(
+                      color: _colors.onSurfaceVariant,
+                      fontSize: 13,
+                    ),
                   ),
                   TextButton(
-                    onPressed: _busy
-                        ? null
-                        : () => LegalDocument.privacy.open(context),
-                    child: Text(context.tr('Politique de confidentialité')),
+                    onPressed: _busy ? null : _goToLogin,
+                    child: Text(_t('Se connecter')),
                   ),
                 ],
               ),
@@ -388,30 +554,42 @@ class _RegisterFlowState extends State<Register> {
   }
 
   Widget _progress() => Semantics(
-    label: context.tr('Étape ${_step + 1} sur 4'),
+    label: _t('Étape {current} sur {total}')
+        .replaceAll('{current}', (_step + 1).toString())
+        .replaceAll('{total}', '5'),
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.start,
-      children: List.generate(4, (index) {
+      children: List.generate(5, (index) {
         final active = index <= _step;
         return Expanded(
           child: Padding(
-            padding: EdgeInsets.only(right: index == 3 ? 0 : 10),
+            padding: EdgeInsets.only(right: index == 4 ? 0 : 8),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Container(
                   height: 3,
                   decoration: BoxDecoration(
-                    color: active ? AuthPalette.accent : AuthPalette.border,
+                    color: active ? _colors.primary : _colors.outlineVariant,
                     borderRadius: BorderRadius.circular(4),
                   ),
                 ),
                 const SizedBox(height: 9),
                 Text(
-                  '${index + 1}. ${context.tr(['Profil', 'Sécurité', 'Préférences', '2FA'][index])}',
+                  (index + 1).toString() +
+                      '. ' +
+                      _t(
+                        [
+                          'Préférences',
+                          'Profil',
+                          'Mot de passe',
+                          '2FA',
+                          'PIN',
+                        ][index],
+                      ),
                   style: TextStyle(
                     fontSize: 11,
-                    color: active ? AuthPalette.accent : AuthPalette.muted,
+                    color: active ? _colors.primary : _colors.onSurfaceVariant,
                     fontWeight: index == _step
                         ? FontWeight.w700
                         : FontWeight.w400,
@@ -425,33 +603,8 @@ class _RegisterFlowState extends State<Register> {
     ),
   );
 
-  String? _required(String? value) => value == null || value.trim().isEmpty
-      ? context.tr('Ce champ est requis.')
-      : null;
-
-  Widget _credentialField(
-    TextEditingController controller,
-    Iterable<String>? hints,
-    bool obscure,
-    Widget child,
-  ) {
-    final hint = hints?.firstOrNull;
-    if (hint != AutofillHints.username && hint != AutofillHints.newPassword)
-      return child;
-    return CredentialAutofillField(
-      controller: controller,
-      name: hint == AutofillHints.username
-          ? 'username'
-          : controller == _confirmation
-          ? 'confirm-password'
-          : 'new-password',
-      autocomplete: hint == AutofillHints.username
-          ? 'username'
-          : 'new-password',
-      obscure: obscure,
-      child: child,
-    );
-  }
+  String? _required(String? value) =>
+      value == null || value.trim().isEmpty ? _t('Ce champ est requis.') : null;
 
   Widget _field(
     TextEditingController controller,
@@ -465,96 +618,116 @@ class _RegisterFlowState extends State<Register> {
     String? helper,
     List<TextInputFormatter>? formatters,
     int? maxLength,
-  }) => Padding(
-    padding: const EdgeInsets.only(bottom: 16),
-    child: _credentialField(
-      controller,
-      autofill,
-      obscure,
-      TextFormField(
-        controller: controller,
-        keyboardType: keyboard,
-        autofillHints: autofill,
-        obscureText: obscure,
-        autocorrect: toggle == null && keyboard == TextInputType.name,
-        enableSuggestions: toggle == null,
-        textInputAction: TextInputAction.next,
-        inputFormatters: formatters,
-        maxLength: maxLength,
-        validator: validator ?? _required,
-        decoration: InputDecoration(
-          labelText: context.tr(label),
-          prefixIcon: Icon(icon, size: 19),
-          helperText: helper == null ? null : context.tr(helper),
-          helperMaxLines: 3,
-          counterText: '',
-          suffixIcon: toggle == null
-              ? null
-              : IconButton(
-                  tooltip: context.tr(obscure ? 'Afficher' : 'Masquer'),
-                  onPressed: toggle,
-                  icon: Icon(
-                    obscure
-                        ? Icons.visibility_off_outlined
-                        : Icons.visibility_outlined,
-                    size: 20,
-                  ),
-                ),
-        ),
+  }) {
+    Widget field = authTextFormField(
+      enabled: !_busy,
+      name: controller == _confirmation
+          ? "confirm-password"
+          : controller == _password
+          ? "new-password"
+          : null,
+      key: _fieldKeys.putIfAbsent(
+        controller,
+        () => GlobalKey<FormFieldState<String>>(),
       ),
-    ),
-  );
+      controller: controller,
+      onTapAlwaysCalled: true,
+      onTap: () => requestAuthKeyboard(_fieldKeys[controller]!),
+      keyboardType: keyboard,
+      autofillHints: autofill,
+      saveCredentials:
+          autofill?.any(
+            (hint) =>
+                hint == AutofillHints.username ||
+                hint == AutofillHints.newPassword,
+          ) ??
+          false,
+      obscureText: obscure,
+      autocorrect: toggle == null && keyboard == TextInputType.name,
+      enableSuggestions: toggle == null,
+      textInputAction: TextInputAction.next,
+      inputFormatters: formatters,
+      maxLength: maxLength,
+      validator: validator ?? _required,
+      decoration: InputDecoration(
+        labelText: _t(label),
+        prefixIcon: Icon(icon, size: 19),
+        helperText: helper == null ? null : _t(helper),
+        helperMaxLines: 3,
+        counterText: '',
+        suffixIcon: toggle == null
+            ? null
+            : Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    tooltip: _t(obscure ? 'Afficher' : 'Masquer'),
+                    onPressed: toggle,
+                    icon: Icon(
+                      obscure
+                          ? Icons.visibility_off_outlined
+                          : Icons.visibility_outlined,
+                      size: 20,
+                    ),
+                  ),
+                ],
+              ),
+      ),
+    );
+    final hint = autofill?.firstOrNull;
+    if (hint == AutofillHints.username || hint == AutofillHints.newPassword) {
+      field = CredentialAutofillField(
+        controller: controller,
+        name: hint == AutofillHints.username
+            ? 'username'
+            : controller == _confirmation
+            ? 'confirm-password'
+            : 'new-password',
+        autocomplete: hint == AutofillHints.username
+            ? 'username'
+            : 'new-password',
+        obscure: obscure,
+        child: field,
+      );
+    }
+    return Padding(padding: const EdgeInsets.only(bottom: 16), child: field);
+  }
 
   Widget _profileFields() => Column(
     children: [
-      Builder(
-        builder: (context) {
-          final first = _field(
-            _firstName,
-            'Prénom',
-            Icons.person_outline,
-            keyboard: TextInputType.name,
-            autofill: [AutofillHints.givenName],
-          );
-          final last = _field(
-            _lastName,
-            'Nom',
-            Icons.person_outline,
-            keyboard: TextInputType.name,
-            autofill: [AutofillHints.familyName],
-          );
-          if (MediaQuery.sizeOf(context).width < 500)
-            return Column(children: [first, last]);
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(child: first),
-              const SizedBox(width: 12),
-              Expanded(child: last),
-            ],
-          );
-        },
+      _field(
+        _lastName,
+        'Nom',
+        Icons.person_outline,
+        keyboard: TextInputType.name,
+        autofill: const [AutofillHints.familyName],
+      ),
+      _field(
+        _firstName,
+        'Prénom',
+        Icons.person_outline,
+        keyboard: TextInputType.name,
+        autofill: const [AutofillHints.givenName],
       ),
       _field(
         _email,
         'Adresse e-mail',
         Icons.mail_outline,
         keyboard: TextInputType.emailAddress,
-        autofill: [AutofillHints.username],
-        validator: (value) {
-          if (value == null ||
-              !RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(value.trim()) ||
-              value.trim().length > 254)
-            return context.tr('Adresse email invalide.');
-          return null;
-        },
+        autofill: const [AutofillHints.username],
+        validator: (value) =>
+            value == null ||
+                !RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(value.trim()) ||
+                value.trim().length > 254
+            ? _t('Adresse email invalide.')
+            : null,
       ),
       _field(
         _phone,
         'Téléphone',
         Icons.phone_outlined,
         keyboard: TextInputType.phone,
-        autofill: [AutofillHints.telephoneNumber],
+        autofill: const [AutofillHints.telephoneNumber],
       ),
     ],
   );
@@ -566,36 +739,108 @@ class _RegisterFlowState extends State<Register> {
         _password,
         'Mot de passe',
         Icons.lock_outline,
-        autofill: [AutofillHints.newPassword],
+        autofill: const [AutofillHints.newPassword],
         obscure: _hidePassword,
         toggle: () => setState(() => _hidePassword = !_hidePassword),
-        helper:
-            '8 caractères minimum, une majuscule, un chiffre et un caractère spécial.',
-        validator: (value) {
-          if (value == null ||
-              value.length < 8 ||
-              value.length > 256 ||
-              !RegExp(r'[A-Z]').hasMatch(value) ||
-              !RegExp(r'\d').hasMatch(value) ||
-              !RegExp(r'[!@#\$&*~%?+=]').hasMatch(value))
-            return context.tr(
-              'Choisissez un mot de passe respectant les critères indiqués.',
-            );
-          return null;
+        validator: (value) => PasswordPolicy(value ?? '').valid
+            ? null
+            : _t(
+                'Choisissez un mot de passe respectant les critères indiqués.',
+              ),
+      ),
+      ValueListenableBuilder<TextEditingValue>(
+        valueListenable: _password,
+        builder: (context, value, _) {
+          final policy = PasswordPolicy(value.text);
+          final criteria = [
+            ('De 12 à 256 caractères', policy.length),
+            ('Une lettre majuscule', policy.uppercase),
+            ('Une lettre minuscule', policy.lowercase),
+            ('Un chiffre', policy.digit),
+            ('Un symbole', policy.symbol),
+          ];
+          final fulfilled = criteria.where((item) => item.$2).length;
+          return Container(
+            margin: const EdgeInsets.only(bottom: 20),
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: _colors.surfaceContainerHighest,
+              border: Border.all(color: _colors.outlineVariant),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        _t('Critères du mot de passe'),
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    Text(
+                      fulfilled.toString() + '/5',
+                      style: TextStyle(color: _colors.primary),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                LinearProgressIndicator(
+                  value: fulfilled / 5,
+                  minHeight: 4,
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                const SizedBox(height: 10),
+                for (final item in criteria)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Semantics(
+                      checked: item.$2,
+                      child: Row(
+                        children: [
+                          Icon(
+                            item.$2
+                                ? Icons.check_circle
+                                : Icons.radio_button_unchecked,
+                            size: 17,
+                            color: item.$2
+                                ? _colors.primary
+                                : _colors.onSurfaceVariant,
+                          ),
+                          const SizedBox(width: 9),
+                          Expanded(
+                            child: Text(
+                              _t(item.$1),
+                              style: const TextStyle(fontSize: 13),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          );
         },
       ),
       _field(
         _confirmation,
         'Confirmer le mot de passe',
         Icons.lock_outline,
-        autofill: [AutofillHints.newPassword],
+        autofill: const [AutofillHints.newPassword],
         obscure: _hideConfirmation,
         toggle: () => setState(() => _hideConfirmation = !_hideConfirmation),
         validator: (value) =>
             value != _password.text || value == null || value.isEmpty
-            ? context.tr('Les mots de passe ne correspondent pas.')
+            ? _t('Les mots de passe ne correspondent pas.')
             : null,
       ),
+    ],
+  );
+
+  Widget _pinFields() => Column(
+    children: [
       _field(
         _pin,
         'PIN (6 chiffres)',
@@ -609,39 +854,112 @@ class _RegisterFlowState extends State<Register> {
         helper: 'Ce code verrouille votre interface MySold.',
         validator: (value) =>
             value == null || !RegExp(r'^\d{6}$').hasMatch(value)
-            ? context.tr('Le code PIN doit contenir 6 chiffres.')
+            ? _t('Le code PIN doit contenir 6 chiffres.')
             : null,
       ),
       DropdownButtonFormField<String>(
+        key: const ValueKey('signup-pin-policy'),
         initialValue: _reconnection,
         isExpanded: true,
         decoration: InputDecoration(
-          labelText: context.tr('Demander une reconnexion'),
+          labelText: _t('Demander le PIN au retour dans l’application'),
           prefixIcon: const Icon(Icons.shield_outlined, size: 19),
         ),
         items: ['never', 'always']
             .map(
               (value) => DropdownMenuItem(
                 value: value,
-                child: Text(
-                  context.tr(value == 'always' ? 'Toujours' : 'Jamais'),
-                ),
+                child: Text(_t(value == 'always' ? 'Toujours' : 'Jamais')),
               ),
             )
             .toList(),
-        onChanged: (value) =>
-            setState(() => _reconnection = value ?? _reconnection),
+        onChanged: (value) {
+          setState(() => _reconnection = value ?? _reconnection);
+          _saveDraft();
+        },
       ),
+      const SizedBox(height: 12),
+      if (_reconnection == 'never')
+        Text(
+          _t(
+            'Pour votre sécurité, il est préférable d’activer la demande du PIN. Avec « Jamais », il sera demandé uniquement lors de la reconnexion à votre compte.',
+          ),
+          style: TextStyle(color: _colors.error, height: 1.5),
+        )
+      else
+        DropdownButtonFormField<int>(
+          key: const ValueKey('signup-pin-delay'),
+          initialValue: _lockDelay,
+          isExpanded: true,
+          decoration: InputDecoration(labelText: _t('Délai de verrouillage')),
+          items: PinLockPolicy.delays.entries
+              .map(
+                (entry) => DropdownMenuItem(
+                  value: entry.key,
+                  child: Text(_t(entry.value)),
+                ),
+              )
+              .toList(),
+          onChanged: (value) {
+            setState(() => _lockDelay = value ?? 0);
+            _saveDraft();
+          },
+        ),
     ],
   );
 
-  Widget _preferences() => Column(
+  Widget _preferences(BuildContext context) => Column(
     children: [
       DropdownButtonFormField<String>(
+        key: const ValueKey('signup-theme'),
+        initialValue: _theme,
+        isExpanded: true,
+        decoration: InputDecoration(
+          labelText: _t('Thème'),
+          prefixIcon: const Icon(Icons.palette_outlined, size: 19),
+        ),
+        items: AppThemes.themes.keys
+            .map(
+              (name) => DropdownMenuItem(
+                value: name,
+                child: Text(_t(AppThemes.labelFor(name))),
+              ),
+            )
+            .toList(),
+        onChanged: (value) {
+          setState(() => _theme = value ?? _theme);
+          _saveDraft();
+        },
+      ),
+      const SizedBox(height: 18),
+      DropdownButtonFormField<String>(
+        key: const ValueKey('signup-language'),
+        initialValue: _language,
+        isExpanded: true,
+        decoration: InputDecoration(
+          labelText: _t('Langue'),
+          prefixIcon: const Icon(Icons.translate, size: 19),
+        ),
+        items: LanguageProvider.languages
+            .map(
+              (option) => DropdownMenuItem(
+                value: option.code,
+                child: Text(option.name),
+              ),
+            )
+            .toList(),
+        onChanged: (value) {
+          setState(() => _language = value ?? _language);
+          _saveDraft();
+        },
+      ),
+      const SizedBox(height: 18),
+      DropdownButtonFormField<String>(
+        key: const ValueKey('signup-currency'),
         initialValue: _currency,
         isExpanded: true,
         decoration: InputDecoration(
-          labelText: context.tr('Devise'),
+          labelText: _t('Devise'),
           prefixIcon: const Icon(Icons.payments_outlined, size: 19),
         ),
         items: CurrencyProvider.currencies
@@ -655,74 +973,10 @@ class _RegisterFlowState extends State<Register> {
               ),
             )
             .toList(),
-        onChanged: (value) => setState(() => _currency = value ?? _currency),
-      ),
-      const SizedBox(height: 18),
-      DropdownButtonFormField<String>(
-        initialValue: _language,
-        isExpanded: true,
-        decoration: InputDecoration(
-          labelText: context.tr('Langue'),
-          prefixIcon: const Icon(Icons.translate, size: 19),
-        ),
-        items: LanguageProvider.languages
-            .map(
-              (option) => DropdownMenuItem(
-                value: option.code,
-                child: Text(option.name),
-              ),
-            )
-            .toList(),
-        onChanged: (value) => setState(() => _language = value ?? _language),
-      ),
-      const SizedBox(height: 18),
-      DropdownButtonFormField<String>(
-        initialValue: _theme,
-        isExpanded: true,
-        decoration: InputDecoration(
-          labelText: context.tr('Thème'),
-          prefixIcon: const Icon(Icons.palette_outlined, size: 19),
-        ),
-        items: AppThemes.themes.keys
-            .map(
-              (name) => DropdownMenuItem(
-                value: name,
-                child: Text(context.tr(AppThemes.labelFor(name))),
-              ),
-            )
-            .toList(),
-        onChanged: (value) => setState(() => _theme = value ?? _theme),
-      ),
-      const SizedBox(height: 20),
-      Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: AuthPalette.tint,
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Icon(
-              Icons.check_circle_outline,
-              size: 20,
-              color: AuthPalette.accent,
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                context.tr(
-                  'Tout est prêt. Votre espace personnel vous attend.',
-                ),
-                style: const TextStyle(
-                  color: AuthPalette.accent,
-                  fontSize: 13,
-                  height: 1.5,
-                ),
-              ),
-            ),
-          ],
-        ),
+        onChanged: (value) {
+          setState(() => _currency = value ?? _currency);
+          _saveDraft();
+        },
       ),
     ],
   );

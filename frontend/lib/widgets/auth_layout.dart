@@ -65,24 +65,30 @@ abstract final class AuthPalette {
 
 class AuthBrand extends StatelessWidget {
   final double logoSize;
-  const AuthBrand({super.key, this.logoSize = 80});
+  final Widget? trailing;
+  const AuthBrand({super.key, this.logoSize = 80, this.trailing});
 
   @override
   Widget build(BuildContext context) => Row(
     children: [
       AuthLogo(size: logoSize),
       const SizedBox(width: 11),
-      const Expanded(
-        child: Text(
-          'MySold.',
-          style: TextStyle(
-            color: AuthPalette.text,
-            fontSize: 23,
-            fontWeight: FontWeight.w700,
-            letterSpacing: -0.8,
+      Expanded(
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text(
+            'MySold.',
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.onSurface,
+              fontSize: 23,
+              fontWeight: FontWeight.w700,
+              letterSpacing: -0.8,
+            ),
           ),
         ),
       ),
+      if (trailing != null) ...[const SizedBox(width: 16), trailing!],
     ],
   );
 }
@@ -99,16 +105,19 @@ class AuthLogo extends StatelessWidget {
     child: Container(
       width: size,
       height: size,
-      padding: const EdgeInsets.all(2),
+      padding: EdgeInsets.all(size <= 80 ? 8 : 12),
       decoration: BoxDecoration(
-        color: AuthPalette.field,
-        borderRadius: BorderRadius.circular(13),
-        border: Border.all(color: AuthPalette.border),
+        color: Colors.black,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: Colors.white.withValues(alpha: .16)),
       ),
-      child: Image.asset(
-        'assets/icons/logo.png',
-        fit: BoxFit.contain,
-        excludeFromSemantics: true,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(12),
+        child: Image.asset(
+          'assets/icons/logo.png',
+          fit: BoxFit.contain,
+          excludeFromSemantics: true,
+        ),
       ),
     ),
   );
@@ -133,8 +142,8 @@ class AuthPinHeader extends StatelessWidget {
         child: Text(
           title,
           textAlign: TextAlign.center,
-          style: const TextStyle(
-            color: AuthPalette.text,
+          style: TextStyle(
+            color: Theme.of(context).colorScheme.onSurface,
             fontSize: 28,
             fontWeight: FontWeight.w600,
             letterSpacing: -0.8,
@@ -145,7 +154,10 @@ class AuthPinHeader extends StatelessWidget {
       Text(
         description,
         textAlign: TextAlign.center,
-        style: const TextStyle(color: AuthPalette.muted, height: 1.6),
+        style: TextStyle(
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+          height: 1.6,
+        ),
       ),
     ],
   );
@@ -155,16 +167,20 @@ class AuthPinHeader extends StatelessWidget {
 class AuthScaffold extends StatelessWidget {
   final Widget Function(BuildContext context, bool compact) formBuilder;
   final ScrollController? scrollController;
+  final ThemeData? theme;
+  final IconData? headerIcon;
 
   const AuthScaffold({
     super.key,
     required this.formBuilder,
     this.scrollController,
+    this.theme,
+    this.headerIcon,
   });
 
   @override
   Widget build(BuildContext context) => Theme(
-    data: AuthPalette.theme,
+    data: theme ?? AuthPalette.theme,
     child: Scaffold(
       body: SafeArea(
         child: LayoutBuilder(
@@ -187,16 +203,61 @@ class AuthScaffold extends StatelessWidget {
                     child: Container(
                       clipBehavior: Clip.antiAlias,
                       decoration: BoxDecoration(
-                        color: AuthPalette.surface,
+                        color: Theme.of(context).colorScheme.surface,
                         borderRadius: BorderRadius.circular(24),
                         border: Border.all(
-                          color: AuthPalette.border,
+                          color: Theme.of(context).colorScheme.outline,
                           width: 1.25,
                         ),
                       ),
-                      child: wide
-                          ? _AuthColumns(form: formBuilder(context, false))
-                          : formBuilder(context, true),
+                      child: Stack(
+                        children: [
+                          if (wide)
+                            const Positioned.fill(
+                              child: IgnorePointer(child: _AuthDivider()),
+                            ),
+                          Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (headerIcon != null)
+                                Padding(
+                                  padding: EdgeInsets.fromLTRB(
+                                    wide ? 32 : 22,
+                                    wide ? 32 : 22,
+                                    wide ? 32 : 22,
+                                    0,
+                                  ),
+                                  child: AuthBrand(
+                                    trailing: Container(
+                                      key: const ValueKey('auth-header-icon'),
+                                      padding: const EdgeInsets.all(12),
+                                      decoration: BoxDecoration(
+                                        color: Theme.of(
+                                          context,
+                                        ).colorScheme.surfaceContainerHighest,
+                                        borderRadius: BorderRadius.circular(14),
+                                      ),
+                                      child: Icon(
+                                        headerIcon,
+                                        size: 24,
+                                        color: Theme.of(
+                                          context,
+                                        ).colorScheme.primary,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              wide
+                                  ? _AuthColumns(
+                                      form: formBuilder(context, false),
+                                      showBrand: headerIcon == null,
+                                    )
+                                  : formBuilder(context, true),
+                            ],
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -209,59 +270,69 @@ class AuthScaffold extends StatelessWidget {
   );
 }
 
-/// Let each column determine its natural height in a single layout pass. The
-/// positioned decoration spans the resulting card without an intrinsic-size pass
-/// through every text field and validation message on each edit.
-class _AuthColumns extends StatelessWidget {
-  final Widget form;
-  const _AuthColumns({required this.form});
+/// Paint the separator across the whole card, including its shared header,
+/// without measuring the form's intrinsic height or intercepting input.
+class _AuthDivider extends StatelessWidget {
+  const _AuthDivider();
 
   @override
-  Widget build(BuildContext context) => Stack(
+  Widget build(BuildContext context) => Row(
     children: [
-      Positioned.fill(
-        child: Row(
-          children: [
-            const Expanded(
-              flex: 4,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: AuthPalette.story,
-                  border: Border(
-                    right: BorderSide(color: AuthPalette.border, width: 1.25),
-                  ),
-                ),
-                child: SizedBox.expand(),
+      Expanded(
+        flex: 4,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: Theme.of(context).colorScheme.surface,
+            border: Border(
+              right: BorderSide(
+                color: Theme.of(context).colorScheme.outline,
+                width: 1.25,
               ),
             ),
-            const Expanded(flex: 6, child: SizedBox()),
-          ],
+          ),
+          child: SizedBox.expand(),
         ),
       ),
-      Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Expanded(flex: 4, child: RepaintBoundary(child: _AuthStory())),
-          Expanded(flex: 6, child: form),
-        ],
+      Expanded(flex: 6, child: SizedBox()),
+    ],
+  );
+}
+
+class _AuthColumns extends StatelessWidget {
+  final Widget form;
+  final bool showBrand;
+  const _AuthColumns({required this.form, this.showBrand = true});
+
+  @override
+  Widget build(BuildContext context) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Expanded(
+        flex: 4,
+        child: RepaintBoundary(child: _AuthStory(showBrand: showBrand)),
       ),
+      Expanded(flex: 6, child: form),
     ],
   );
 }
 
 class _AuthStory extends StatelessWidget {
-  const _AuthStory();
+  final bool showBrand;
+  const _AuthStory({this.showBrand = true});
 
   Widget benefit(BuildContext context, IconData icon, String label) => Padding(
     padding: const EdgeInsets.only(bottom: 18),
     child: Row(
       children: [
-        Icon(icon, size: 20, color: AuthPalette.accent),
+        Icon(icon, size: 20, color: Theme.of(context).colorScheme.primary),
         const SizedBox(width: 12),
         Expanded(
           child: Text(
             context.tr(label),
-            style: const TextStyle(color: AuthPalette.text, fontSize: 13),
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.onSurface,
+              fontSize: 13,
+            ),
           ),
         ),
       ],
@@ -274,12 +345,11 @@ class _AuthStory extends StatelessWidget {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const AuthBrand(),
-        const SizedBox(height: 64),
+        if (showBrand) ...[const AuthBrand(), const SizedBox(height: 64)],
         Text(
           context.tr('VOS FINANCES, SIMPLEMENT'),
-          style: const TextStyle(
-            color: AuthPalette.accent,
+          style: TextStyle(
+            color: Theme.of(context).colorScheme.primary,
             fontSize: 11,
             letterSpacing: 1.4,
             fontWeight: FontWeight.w600,
@@ -288,8 +358,8 @@ class _AuthStory extends StatelessWidget {
         const SizedBox(height: 18),
         Text(
           context.tr('Plus de clarté.\nPlus de sérénité.'),
-          style: const TextStyle(
-            color: AuthPalette.text,
+          style: TextStyle(
+            color: Theme.of(context).colorScheme.onSurface,
             fontFamily: AppTypography.family,
             fontSize: 38,
             height: 1.15,
@@ -301,8 +371,8 @@ class _AuthStory extends StatelessWidget {
           context.tr(
             'Un espace à vous pour suivre votre budget et donner forme à vos projets.',
           ),
-          style: const TextStyle(
-            color: AuthPalette.muted,
+          style: TextStyle(
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
             fontSize: 14,
             height: 1.7,
           ),
@@ -322,8 +392,8 @@ class _AuthStory extends StatelessWidget {
         const SizedBox(height: 40),
         Text(
           context.tr('Vos données restent sur votre instance.'),
-          style: const TextStyle(
-            color: AuthPalette.muted,
+          style: TextStyle(
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
             fontSize: 12,
             height: 1.5,
           ),

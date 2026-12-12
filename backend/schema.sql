@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     verified_at timestamptz
 );
 ALTER TABLE users ADD COLUMN IF NOT EXISTS temporary_password_expires_at timestamptz;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS registration_complete boolean NOT NULL DEFAULT true;
 CREATE TABLE IF NOT EXISTS password_challenges (
     token_hash text PRIMARY KEY,
     user_id text REFERENCES users(id) ON DELETE CASCADE,

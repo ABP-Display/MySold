@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'api_client.dart';
 import 'document_store.dart';
+import 'auth_draft.dart';
 
 class UserInfo {
   final String providerId = 'password';
@@ -19,7 +20,8 @@ class PasswordChangeRequired implements Exception {
 class User {
   final String uid;
   final String email;
-  User(this.uid, this.email);
+  final bool registrationPending;
+  User(this.uid, this.email, {this.registrationPending = false});
   List<UserInfo> get providerData => [UserInfo()];
 }
 
@@ -57,14 +59,26 @@ class LocalAuth {
     _accept(response);
   }
 
-  void _accept(Map<String, dynamic> response) {
+  void _accept(Map<String, dynamic> response, {bool notify = true}) {
     final value = response['user'];
-    currentUser = value == null ? null : User(value['uid'], value['email']);
+    currentUser = value == null
+        ? null
+        : User(
+            value['uid'],
+            value['email'],
+            registrationPending: value['registrationPending'] == true,
+          );
+    if (currentUser == null) {
+      AuthDraft.clear('unlocked');
+    } else if (!currentUser!.registrationPending) {
+      // Also handles a reload after the completion response was lost.
+      AuthDraft.clearFlow();
+    }
     pendingMfaReminder =
         currentUser != null && response['mfaRecommended'] == true;
     _expiresAt = DateTime.tryParse(response['expiresAt']?.toString() ?? '');
     DocumentStore.instance.clear();
-    _changes.add(currentUser);
+    if (notify) _changes.add(currentUser);
     checkExpiry();
   }
 
@@ -81,17 +95,20 @@ class LocalAuth {
     if (result['password_change_required'] == true) {
       throw PasswordChangeRequired(result['challenge'] as String);
     }
-    _accept(result);
+    // Keep the registration route mounted, including its MFA state.
+    _accept(result, notify: action != 'register');
     return currentUser!;
   }
 
   Future<void> signOut() async {
     await ApiClient.instance.request('auth/logout', {});
+    AuthDraft.clearAll();
     _accept({'user': null});
   }
 
   Future<void> deleteAccount() async {
     await ApiClient.instance.request('auth/delete', {});
+    AuthDraft.clearAll();
     _accept({'user': null});
   }
 }

@@ -27,6 +27,8 @@ class MfaTests(unittest.TestCase):
         response = self.post('register', {'email': 'mfa@example.test', 'password': PASSWORD, 'profile': {'pin': 'a' * 64}})
         self.assertEqual(response.status_code, 200)
         self.uid = response.json['user']['uid']
+        with connect() as db:
+            db.execute('UPDATE users SET registration_complete=true WHERE id=%s', (self.uid,))
         self.counter = int(time.time()) // 30
 
     def post(self, action, data, client=None):

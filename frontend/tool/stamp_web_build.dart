@@ -22,7 +22,7 @@ void main([List<String> arguments = const []]) {
   const workerPlaceholder = "const BUILD = '__MYSOLD_BUILD_ID__';";
   const clientPlaceholder = "const LOCAL_BUILD = '__MYSOLD_BUILD_VERSION__';";
   final entryScripts = RegExp(
-    r'''(["'])(privacy_gesture\.js|pwa_updates\.js|flutter_bootstrap\.js|main\.dart\.js)(?:\?mysold_build=[^"']*)?(["'])''',
+    r'''(["'])(startup_theme\.js|privacy_gesture\.js|pwa_updates\.js|flutter_bootstrap\.js|main\.dart\.js)(?:\?mysold_build=[^"']*)?(["'])''',
   );
   String normalizeEntryScripts(String source) => source.replaceAllMapped(
     entryScripts,

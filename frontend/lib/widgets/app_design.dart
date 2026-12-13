@@ -6,6 +6,7 @@ abstract final class AppDesign {
   static const contentWidth = 1280.0;
   static const mobileBreakpoint = 760.0;
   static const radius = 12.0;
+  static const pageInsets = EdgeInsets.fromLTRB(20, 24, 20, 28);
   static bool compact(BuildContext context) =>
       MediaQuery.sizeOf(context).width < mobileBreakpoint;
   static TextStyle pageTitle(BuildContext context) => Theme.of(context)
@@ -175,6 +176,49 @@ class PageIntro extends StatelessWidget {
               style: AppDesign.pageTitle(context),
             ),
           );
+          final text = Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              heading,
+              const SizedBox(height: 8),
+              Text(
+                context.tr(subtitle),
+                style: TextStyle(
+                  color: colors.onSurfaceVariant,
+                  height: 1.6,
+                  fontSize: 13,
+                ),
+              ),
+            ],
+          );
+          final Widget content;
+          if (action == null) {
+            content = text;
+          } else if (stacked) {
+            content = Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                text,
+                const SizedBox(height: 12),
+                Align(alignment: Alignment.centerRight, child: action!),
+              ],
+            );
+          } else {
+            // Controls never vertically center or displace the heading text.
+            content = Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: text),
+                const SizedBox(width: 12),
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: constraints.maxWidth * 0.52,
+                  ),
+                  child: action!,
+                ),
+              ],
+            );
+          }
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -190,34 +234,7 @@ class PageIntro extends StatelessWidget {
                 ),
                 const SizedBox(height: 8),
               ],
-              if (action == null || stacked)
-                heading
-              else
-                Row(
-                  children: [
-                    Expanded(child: heading),
-                    const SizedBox(width: 12),
-                    ConstrainedBox(
-                      constraints: BoxConstraints(
-                        maxWidth: constraints.maxWidth * 0.52,
-                      ),
-                      child: action!,
-                    ),
-                  ],
-                ),
-              if (action != null && stacked) ...[
-                const SizedBox(height: 12),
-                Align(alignment: Alignment.centerRight, child: action!),
-              ],
-              const SizedBox(height: 8),
-              Text(
-                context.tr(subtitle),
-                style: TextStyle(
-                  color: colors.onSurfaceVariant,
-                  height: 1.6,
-                  fontSize: 13,
-                ),
-              ),
+              content,
             ],
           );
         },

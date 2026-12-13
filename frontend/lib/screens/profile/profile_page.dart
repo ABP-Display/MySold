@@ -94,10 +94,11 @@ class _ProfilePageState extends State<ProfilePage> {
             return ListView(
               dragStartBehavior: DragStartBehavior.down,
               padding: EdgeInsets.fromLTRB(
-                20,
-                24,
-                20,
-                28 + WorkspaceOverlayInsets.bottomOf(context),
+                AppDesign.pageInsets.left,
+                AppDesign.pageInsets.top,
+                AppDesign.pageInsets.right,
+                AppDesign.pageInsets.bottom +
+                    WorkspaceOverlayInsets.bottomOf(context),
               ),
               children: [
                 PageIntro(

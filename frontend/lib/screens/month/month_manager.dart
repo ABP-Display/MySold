@@ -688,7 +688,12 @@ class _MonthManagerState extends State<MonthManagerScreen> {
             child: Column(
               children: [
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 20, 16, 4),
+                  padding: EdgeInsets.fromLTRB(
+                    AppDesign.pageInsets.left,
+                    AppDesign.pageInsets.top,
+                    AppDesign.pageInsets.right,
+                    4,
+                  ),
                   child: _buildMonthHeader(monthLabel),
                 ),
                 if (!mobile)

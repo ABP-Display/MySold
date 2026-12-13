@@ -24,7 +24,6 @@ class WorkspaceFixture extends StatefulWidget {
 }
 
 class _WorkspaceFixtureState extends State<WorkspaceFixture> {
-  final _controller = PageController();
   final _ready = List.generate(4, (_) => Completer<void>());
   final _notifications = [0, 0, 0, 0];
   bool _prepared = false;
@@ -44,12 +43,13 @@ class _WorkspaceFixtureState extends State<WorkspaceFixture> {
   ];
   late final JSFunction _navigate = ((web.CustomEvent event) {
     final index = (event.detail as JSNumber).toDartInt;
-    _controller.animateToPage(
-      index,
-      duration: const Duration(milliseconds: 260),
-      curve: Curves.easeInOut,
-    );
+    _select(index);
   }).toJS;
+
+  void _select(int index) {
+    setState(() => _selected = index);
+    web.document.body!.setAttribute('data-selected-tab', '$index');
+  }
 
   void _signal(int index) {
     _notifications[index]++;
@@ -97,16 +97,12 @@ class _WorkspaceFixtureState extends State<WorkspaceFixture> {
                     ),
                     WorkspaceDestination('Profil', Icons.person_outline),
                   ],
-                  onSelected: (index) => _controller.animateToPage(
-                    index,
-                    duration: const Duration(milliseconds: 260),
-                    curve: Curves.easeInOut,
-                  ),
+                  onSelected: _select,
                   hidden: context.watch<PrivacyProvider>().hideAmounts,
                   onPrivacy: () =>
                       context.read<PrivacyProvider>().setHideAmounts(false),
                   child: RetainedPageView(
-                    controller: _controller,
+                    index: _selected,
                     readiness: _readiness,
                     onPrepared: () {
                       setState(() => _prepared = true);
@@ -116,14 +112,7 @@ class _WorkspaceFixtureState extends State<WorkspaceFixture> {
                       );
                       web.document.body!.setAttribute(
                         'data-selected-tab',
-                        '${_controller.page}',
-                      );
-                    },
-                    onPageChanged: (index) {
-                      setState(() => _selected = index);
-                      web.document.body!.setAttribute(
-                        'data-selected-tab',
-                        '$index',
+                        '$_selected',
                       );
                     },
                     children: _pages,
@@ -143,7 +132,6 @@ class _WorkspaceFixtureState extends State<WorkspaceFixture> {
     web.window.removeEventListener('mysold-fixture-tab', _navigate);
     web.window.removeEventListener('mysold-fixture-hide', _hide);
     _privacy.removeListener(_recordPrivacy);
-    _controller.dispose();
     super.dispose();
   }
 }

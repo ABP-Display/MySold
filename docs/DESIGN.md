@@ -6,12 +6,20 @@ Les six palettes MySold sont conservées, y compris le fond noir du thème Sombr
 
 - Ordinateur : navigation latérale et contenu limité à 1 280 pixels.
 - Mobile et tablette : navigation basse ; les pages et les formulaires défilent.
-- La navigation principale utilise un `PageView` avec une animation de 260 ms
-  déclenchée par le menu ; le glissement horizontal entre pages est désactivé.
+- La navigation principale affiche directement la destination choisie dans le
+  menu, sans faire défiler les onglets intermédiaires. Les destinations conservées
+  sont superposées uniquement pendant un fondu croisé de 200 ms : la page quittée
+  disparaît pendant que la page choisie apparaît. Seule la destination reçoit
+  les interactions et le focus ; les sélections rapides remplacent la transition
+  en cours. Les pages ne sont pas reconstruites à chaque image. Le fondu est
+  désactivé si le système demande de réduire les animations.
   Les quatre pages sont préparées sous l’écran de chargement initial, puis leur
   état et leur position de lecture sont conservés. Les animations et transitions
   Hero sont désactivées dans les pages masquées. Les modifications financières continuent à invalider les
   données affichées, même quand une page reste montée.
+- Les quatre en-têtes principaux utilisent les mêmes marges (20 pixels sur les
+  côtés, 24 en haut) et le même alignement du titre. Les sélecteurs de date
+  n’influencent pas la position verticale du titre, y compris au chargement.
 - Les types d’opérations sont des filtres du budget mensuel. Sur mobile, ils
   partagent un menu arrondi au-dessus de la navigation. Les graphiques de
   répartition sont repliables et ouverts par défaut sur mobile comme sur PC.

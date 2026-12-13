@@ -12,7 +12,7 @@ class LazySectionList extends StatelessWidget {
     super.key,
     required this.sections,
     required this.gaps,
-    this.padding = const EdgeInsets.fromLTRB(20, 24, 20, 28),
+    this.padding = AppDesign.pageInsets,
   }) : assert(gaps.length == sections.length - 1);
 
   @override

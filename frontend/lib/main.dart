@@ -321,7 +321,6 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
-  final _pageController = PageController();
   int _selectedIndex = 0;
   bool _wasInBackground = false;
   bool _isLocking = false;
@@ -441,13 +440,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   void _goToPage(int index) {
-    if (_pageController.hasClients) {
-      _pageController.animateToPage(
-        index,
-        duration: const Duration(milliseconds: 260),
-        curve: Curves.easeInOut,
-      );
-    }
+    if (index != _selectedIndex) setState(() => _selectedIndex = index);
   }
 
   @override
@@ -469,13 +462,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               hidden: privacy.hideAmounts,
               onPrivacy: () => privacy.setHideAmounts(!privacy.hideAmounts),
               child: RetainedPageView(
-                controller: _pageController,
+                index: _selectedIndex,
                 readiness: _readiness,
                 onPrepared: _showWorkspace,
-                onPageChanged: (index) {
-                  if (mounted && index != _selectedIndex)
-                    setState(() => _selectedIndex = index);
-                },
                 children: _pages,
               ),
             ),
@@ -490,7 +479,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _pageController.dispose();
     _privacy?.removeListener(_syncShakePreference);
     _shakeService.stop();
     super.dispose();

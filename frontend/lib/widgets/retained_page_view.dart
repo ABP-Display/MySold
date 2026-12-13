@@ -1,37 +1,47 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 
-/// Keep visited destinations and button-driven transitions, without swipe
-/// navigation competing with the gestures inside each page.
+/// Retain visited destinations and cross-fade only the old and selected pages.
+/// Selection is immediate: no horizontal travel or queued navigation.
 class RetainedPageView extends StatefulWidget {
-  final PageController controller;
-  final ValueChanged<int> onPageChanged;
+  final int index;
   final List<Widget> children;
-
-  /// Optional one-time readiness signals, completed on data success or error.
-  /// Each destination gets a layout/paint pass before the workspace is exposed.
   final List<Future<void>>? readiness;
   final VoidCallback? onPrepared;
   const RetainedPageView({
     super.key,
-    required this.controller,
-    required this.onPageChanged,
+    required this.index,
     required this.children,
     this.readiness,
     this.onPrepared,
-  }) : assert(readiness == null || readiness.length == children.length);
+  }) : assert(index >= 0 && index < children.length),
+       assert(readiness == null || readiness.length == children.length);
 
   @override
   State<RetainedPageView> createState() => _RetainedPageViewState();
 }
 
-class _RetainedPageViewState extends State<RetainedPageView> {
+class _RetainedPageViewState extends State<RetainedPageView>
+    with SingleTickerProviderStateMixin {
   final _disposed = Completer<void>();
+  late final AnimationController _transition;
+  late final Animation<double> _incoming, _outgoing;
   late bool _preparing = widget.readiness != null;
+  late int _active = widget.index;
+  int? _previous;
+  late final _visited = <int>{widget.index};
+  bool _reduceMotion = false;
 
   @override
   void initState() {
     super.initState();
+    _transition = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 200),
+      value: 1,
+    )..addStatusListener(_completed);
+    _incoming = _transition.drive(CurveTween(curve: Curves.easeInOut));
+    _outgoing = ReverseAnimation(_incoming);
     if (_preparing) {
       final readiness = widget.readiness!
           .map(
@@ -45,21 +55,51 @@ class _RetainedPageViewState extends State<RetainedPageView> {
     }
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduceMotion = MediaQuery.disableAnimationsOf(context);
+    if (_reduceMotion) {
+      _previous = null;
+      _transition.value = 1;
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant RetainedPageView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_preparing || widget.index == _active) return;
+    _previous = _reduceMotion ? null : _active;
+    _active = widget.index;
+    _visited.add(_active);
+    if (_reduceMotion) {
+      _transition.value = 1;
+    } else {
+      _transition.forward(from: 0);
+    }
+  }
+
+  void _completed(AnimationStatus status) {
+    if (status == AnimationStatus.completed && mounted && _previous != null) {
+      setState(() => _previous = null);
+    }
+  }
+
   Future<void> _prepare(List<Future<void>> readiness) async {
-    final initial = widget.controller.initialPage;
-    for (var i = 0; i < readiness.length; i++) {
+    for (var index = 0; index < readiness.length; index++) {
       if (!mounted) return;
-      widget.controller.jumpToPage(i);
+      setState(() {
+        _active = index;
+        _visited.add(index);
+      });
       await _nextFrame();
       if (!mounted) return;
-      // A failed destination must show its own error/retry state, not trap
-      // the entire workspace behind the startup cover.
-      await Future.any([readiness[i], _disposed.future]);
+      await Future.any([readiness[index], _disposed.future]);
       if (!mounted) return;
       await _nextFrame();
     }
     if (!mounted) return;
-    widget.controller.jumpToPage(initial);
+    setState(() => _active = widget.index);
     await _nextFrame();
     if (!mounted) return;
     setState(() => _preparing = false);
@@ -67,7 +107,6 @@ class _RetainedPageViewState extends State<RetainedPageView> {
   }
 
   Future<void> _nextFrame() {
-    // Also progress when reduced motion disables the startup spinner.
     WidgetsBinding.instance.scheduleFrame();
     return WidgetsBinding.instance.endOfFrame;
   }
@@ -75,58 +114,57 @@ class _RetainedPageViewState extends State<RetainedPageView> {
   @override
   void dispose() {
     _disposed.complete();
+    _transition.dispose();
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) => PageView(
-    controller: widget.controller,
-    physics: const NeverScrollableScrollPhysics(),
-    onPageChanged: (index) {
-      if (!_preparing) widget.onPageChanged(index);
-    },
-    children: [
-      for (var i = 0; i < widget.children.length; i++)
-        _RetainedDestination(
-          key: ValueKey(i),
-          child: AnimatedBuilder(
-            animation: widget.controller,
-            child: widget.children[i],
-            builder: (context, child) {
-              final page =
-                  widget.controller.hasClients &&
-                      widget.controller.position.hasContentDimensions
-                  ? widget.controller.page ??
-                        widget.controller.initialPage.toDouble()
-                  : widget.controller.initialPage.toDouble();
-              return TickerMode(
-                enabled: (page - i).abs() < 1,
-                child: ExcludeFocus(
-                  excluding: (page - i).abs() >= .5,
-                  child: child!,
+  Widget _destination(int index) {
+    final active = index == _active;
+    final visible = active || index == _previous;
+    return Offstage(
+      key: ValueKey(index),
+      offstage: !visible,
+      child: TickerMode(
+        enabled: active,
+        child: ExcludeFocus(
+          excluding: !active,
+          child: ExcludeSemantics(
+            excluding: !active,
+            child: IgnorePointer(
+              ignoring: !active,
+              child: HeroMode(
+                enabled: active,
+                child: FadeTransition(
+                  opacity: active ? _incoming : _outgoing,
+                  alwaysIncludeSemantics: active,
+                  child: RepaintBoundary(
+                    child: ColoredBox(
+                      color: Theme.of(context).scaffoldBackgroundColor,
+                      child: PrimaryScrollController.none(
+                        child: widget.children[index],
+                      ),
+                    ),
+                  ),
                 ),
-              );
-            },
+              ),
+            ),
           ),
         ),
-    ],
-  );
-}
-
-class _RetainedDestination extends StatefulWidget {
-  final Widget child;
-  const _RetainedDestination({super.key, required this.child});
-  @override
-  State<_RetainedDestination> createState() => _RetainedDestinationState();
-}
-
-class _RetainedDestinationState extends State<_RetainedDestination>
-    with AutomaticKeepAliveClientMixin {
-  @override
-  bool get wantKeepAlive => true;
-  @override
-  Widget build(BuildContext context) {
-    super.build(context);
-    return RepaintBoundary(child: widget.child);
+      ),
+    );
   }
+
+  @override
+  Widget build(BuildContext context) => ClipRect(
+    child: Stack(
+      fit: StackFit.expand,
+      children: [
+        // Keyed destinations stay mounted when their paint order changes.
+        for (final index in _visited)
+          if (index != _active && index != _previous) _destination(index),
+        if (_previous != null) _destination(_previous!),
+        _destination(_active),
+      ],
+    ),
+  );
 }

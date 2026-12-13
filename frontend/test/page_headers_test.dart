@@ -61,6 +61,50 @@ void main() {
 
   for (final width in [320.0, 390.0, 1440.0]) {
     for (final scale in [1.0, 2.0]) {
+      testWidgets(
+        'Heading origin stays fixed with date controls at $width/$scale',
+        (tester) async {
+          tester.view.physicalSize = Size(width, 900);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+          Offset? origin;
+          for (final actionHeight in [0.0, 48.0, 84.0]) {
+            await tester.pumpWidget(
+              MaterialApp(
+                theme: AppThemes.dark,
+                builder: (context, child) => MediaQuery(
+                  data: MediaQuery.of(
+                    context,
+                  ).copyWith(textScaler: TextScaler.linear(scale)),
+                  child: child!,
+                ),
+                home: Scaffold(
+                  body: ListView(
+                    padding: AppDesign.pageInsets,
+                    children: [
+                      PageIntro(
+                        eyebrow: 'VOTRE BUDGET',
+                        title: 'Titre de la page',
+                        subtitle: 'Description.',
+                        action: actionHeight == 0
+                            ? null
+                            : SizedBox(width: 148, height: actionHeight),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+            final position = tester.getTopLeft(find.text('Titre de la page'));
+            origin ??= position;
+            expect(position.dx, closeTo(origin.dx, .01));
+            expect(position.dy, closeTo(origin.dy, .01));
+            expect(tester.takeException(), isNull);
+          }
+        },
+      );
+
       testWidgets('PIN branding is centered and spaced at $width/$scale', (
         tester,
       ) async {

@@ -11,10 +11,10 @@ class PagePendingContent extends StatelessWidget {
   Widget build(BuildContext context) => ListView(
     dragStartBehavior: DragStartBehavior.down,
     padding: EdgeInsets.fromLTRB(
-      20,
-      20,
-      20,
-      20 + WorkspaceOverlayInsets.bottomOf(context),
+      AppDesign.pageInsets.left,
+      AppDesign.pageInsets.top,
+      AppDesign.pageInsets.right,
+      AppDesign.pageInsets.bottom + WorkspaceOverlayInsets.bottomOf(context),
     ),
     children: [
       header,

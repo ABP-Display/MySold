@@ -32,9 +32,10 @@ void main() {
         File(
           'build/web/startup_theme.js',
         ).writeAsStringSync('startup-theme-v1');
+        File('build/web/route_guard.js').writeAsStringSync('route-guard-v1');
         final index = File('build/web/index.html')
           ..writeAsStringSync(
-            '<script src="startup_theme.js"></script><script src="pwa_updates.js"></script><script src="flutter_bootstrap.js"></script>',
+            '<script src="route_guard.js"></script><script src="startup_theme.js"></script><script src="pwa_updates.js"></script><script src="flutter_bootstrap.js"></script>',
           );
         final bootstrap = File('build/web/flutter_bootstrap.js')
           ..writeAsStringSync('{"mainJsPath":"main.dart.js"}');
@@ -42,6 +43,10 @@ void main() {
         final manifest = File('build/web/version.json');
         stamp.main(['--build-version=2026.10.23.2145']);
         final first = worker.readAsStringSync();
+        expect(
+          index.readAsStringSync(),
+          contains('route_guard.js?mysold_build=2026.10.23.2145-'),
+        );
         expect(
           index.readAsStringSync(),
           contains('startup_theme.js?mysold_build=2026.10.23.2145-'),

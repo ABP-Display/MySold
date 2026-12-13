@@ -1,5 +1,6 @@
 """Anonymous, server-rendered information. Never reads sessions or the database."""
 import hashlib
+import ipaddress
 import os
 import re
 from html.parser import HTMLParser
@@ -112,8 +113,17 @@ def public_page(page, status=200, **extra):
 
 def local_capture_mode():
     origin = public_origin()
-    return (os.getenv('MYSOLD_SHOWCASE_LOCAL_CAPTURES') == 'true' and origin
-            and urlsplit(origin).hostname in {'localhost', '127.0.0.1', '::1'})
+    loopbacks = {'localhost', '127.0.0.1', '::1'}
+    if not (os.getenv('MYSOLD_SHOWCASE_LOCAL_CAPTURES') == 'true' and origin
+            and urlsplit(origin).hostname in loopbacks
+            and urlsplit(request.host_url).hostname in loopbacks):
+        return False
+    # The internal API is not published. Nginx overwrites X-Real-IP, so neither
+    # the configured canonical origin nor a forged Host enables LAN access.
+    try:
+        return ipaddress.ip_address(request.headers.get('X-Real-IP') or request.remote_addr).is_loopback
+    except ValueError:
+        return False
 
 
 @site.before_request
@@ -207,7 +217,7 @@ def not_found():
 @site.get('/robots.txt')
 def robots():
     origin = public_origin()
-    text = ('User-agent: *\nAllow: /\nDisallow: /api/\n'
+    text = ('User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /admin\n'
             '# Private application HTML carries noindex; robots.txt is not access control.\n')
     if site_context('discover')['indexable']:
         text += f'Sitemap: {origin}/sitemap.xml\n'

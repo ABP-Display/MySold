@@ -17,11 +17,21 @@ class PasswordChangeRequired implements Exception {
   const PasswordChangeRequired(this.challenge);
 }
 
+class AdminRequired implements Exception {
+  const AdminRequired();
+}
+
 class User {
   final String uid;
   final String email;
   final bool registrationPending;
-  User(this.uid, this.email, {this.registrationPending = false});
+  final bool mfaReconfigurationRequired;
+  User(
+    this.uid,
+    this.email, {
+    this.registrationPending = false,
+    this.mfaReconfigurationRequired = false,
+  });
   List<UserInfo> get providerData => [UserInfo()];
 }
 
@@ -33,6 +43,7 @@ class LocalAuth {
   Timer? _expiryTimer;
   DateTime? _expiresAt;
   User? currentUser;
+  bool administrator = false;
   bool pendingMfaReminder = false;
 
   Stream<void> get sessionExpired => _expired.stream;
@@ -40,7 +51,7 @@ class LocalAuth {
   void checkExpiry() {
     _expiryTimer?.cancel();
     final expiresAt = _expiresAt;
-    if (currentUser == null || expiresAt == null) return;
+    if ((currentUser == null && !administrator) || expiresAt == null) return;
     final remaining = expiresAt.difference(DateTime.now());
     if (remaining <= Duration.zero) {
       _accept({'user': null});
@@ -60,6 +71,7 @@ class LocalAuth {
   }
 
   void _accept(Map<String, dynamic> response, {bool notify = true}) {
+    administrator = response['admin'] is Map;
     final value = response['user'];
     currentUser = value == null
         ? null
@@ -67,10 +79,13 @@ class LocalAuth {
             value['uid'],
             value['email'],
             registrationPending: value['registrationPending'] == true,
+            mfaReconfigurationRequired:
+                value['mfaReconfigurationRequired'] == true,
           );
     if (currentUser == null) {
       AuthDraft.clear('unlocked');
-    } else if (!currentUser!.registrationPending) {
+    } else if (!currentUser!.registrationPending &&
+        !currentUser!.mfaReconfigurationRequired) {
       // Also handles a reload after the completion response was lost.
       AuthDraft.clearFlow();
     }
@@ -95,6 +110,11 @@ class LocalAuth {
     if (result['password_change_required'] == true) {
       throw PasswordChangeRequired(result['challenge'] as String);
     }
+    if (result['admin'] is Map) {
+      AuthDraft.clearAll();
+      _accept(result, notify: false);
+      throw const AdminRequired();
+    }
     // Keep the registration route mounted, including its MFA state.
     _accept(result, notify: action != 'register');
     return currentUser!;
@@ -102,8 +122,14 @@ class LocalAuth {
 
   Future<void> signOut() async {
     await ApiClient.instance.request('auth/logout', {});
+    clearSession();
+  }
+
+  void clearSession() {
     AuthDraft.clearAll();
     _accept({'user': null});
+    // The root clears account references and removes every private route.
+    _expired.add(null);
   }
 
   Future<void> deleteAccount() async {

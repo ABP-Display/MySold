@@ -6,13 +6,15 @@ Les six palettes MySold sont conservées, y compris le fond noir du thème Sombr
 
 - Ordinateur : navigation latérale et contenu limité à 1 280 pixels.
 - Mobile et tablette : navigation basse ; les pages et les formulaires défilent.
-- Le changement de destination est direct : aucune page intermédiaire ne défile.
-  Seules les pages visitées sont montées ; leur état et leur position de lecture
-  sont conservés. Les animations et les transitions Hero sont désactivées dans
-  les pages masquées. Les modifications financières continuent à invalider les
+- La navigation principale utilise un `PageView` avec une animation de 260 ms
+  déclenchée par le menu ; le glissement horizontal entre pages est désactivé.
+  Les quatre pages sont préparées sous l’écran de chargement initial, puis leur
+  état et leur position de lecture sont conservés. Les animations et transitions
+  Hero sont désactivées dans les pages masquées. Les modifications financières continuent à invalider les
   données affichées, même quand une page reste montée.
-- Les types d’opérations sont des filtres en haut du budget mensuel. Son
-  graphique est repliable, fermé par défaut sur mobile.
+- Les types d’opérations sont des filtres du budget mensuel. Sur mobile, ils
+  partagent un menu arrondi au-dessus de la navigation. Les graphiques de
+  répartition sont repliables et ouverts par défaut sur mobile comme sur PC.
 - Les volets deviennent des fenêtres de 600 pixels maximum sur ordinateur et
   restent des panneaux inférieurs défilants sur mobile.
 - Les couleurs des surfaces, bordures, champs et fenêtres viennent du thème.
@@ -53,13 +55,70 @@ prolonge le rythme des dépenses observées, sans inventer de revenus futurs.
 Les comptes et catégories se consultent dans Profil. Les références annuelles,
 leur cache serveur et les comparaisons annuelles par compte/catégorie sont
 retirés ; aucune capture de solde ni tâche annuelle n'est exécutée.
-La page PIN garde son fond noir et le logo original : logo centré, titre dessous,
-puis texte d’aide et espace de 32 pixels avant la saisie.
+La page PIN suit le thème de la personne : logo centré dans un cadre noir aux
+coins arrondis, titre dessous, texte d’aide puis saisie en six cases.
 Les cadres d’information des graphiques en barres et de la répartition des
 revenus sont affichés au-dessus de la zone visible du graphique. Ils restent
 dans ses limites pendant un glissement, même lorsque les barres défilent
 horizontalement, sans être découpés par le défilement ni déborder sur les panneaux voisins.
 Le défilement vertical de la page reste possible depuis le graphique.
+
+## Connexion, inscription et récupération
+
+La connexion utilise le thème Sombre par défaut lorsqu’aucun compte n’est
+connecté. Le formulaire d’inscription applique immédiatement le thème, la langue
+et la devise choisis. Les transitions dans les deux sens conservent un fond
+thématisé. Le démarrage HTML, le chargement et le PIN reprennent le thème
+mémorisé ; seul le cadre du logo reste noir, avec des coins arrondis, sur tous
+ces écrans.
+
+Sur ordinateur, le séparateur entre la présentation et le formulaire couvre
+toute la hauteur du cadre. L’icône du contexte (cadenas, préférences, profil…)
+se trouve en haut à droite, alignée avec le logo et le nom de l’application.
+Sur mobile, le contenu défile et reste utilisable lorsque le clavier apparaît.
+
+L’inscription suit cet ordre :
+
+| Étape | Présentation et actions |
+| --- | --- |
+| Préférences | Thème, langue et devise avec aperçu immédiat |
+| Informations personnelles | Nom, prénom, e-mail et téléphone |
+| Mot de passe | Confirmation et carte de critères validés en direct : 12 à 256 caractères, majuscule, minuscule, chiffre, symbole ; bouton œil, copier-coller accepté |
+| A2F | Texte court, QR code, clé dans un champ sélectionnable avec icône Copier, puis code et sauvegarde des codes de secours ; actions Activer, Retour et Passer avec avertissement |
+| PIN et sécurité | Six cases, demande « Toujours » et délai de cinq minutes par défaut ; avertissement rouge avec « Jamais » ; acceptation légale et création du compte |
+
+Les boutons Retour et Suivant partagent une ligne dans un rapport **1/5–4/5**,
+sauf la page A2F à trois actions. Revenir depuis les codes de secours affiche
+un avertissement : recommencer change la configuration A2F et les codes.
+La case d’acceptation réunit CGU, confidentialité et cookies dans une zone
+délimitée au-dessus de la création du compte ; elle est obligatoire. Les liens
+légaux ne sont pas répétés en pied des étapes intermédiaires.
+
+Les champs web d’authentification intègrent des éléments HTML natifs pour le
+clavier, la sélection et le menu Copier/Coller. Toucher hors du champ retire
+le focus. Le PIN et les codes A2F ne demandent pas d’enregistrement de mot de
+passe ; seuls les identifiants de connexion/inscription le proposent.
+Les brouillons permettent la reprise dans le même onglet après un passage
+dans l’authentificateur, sous réserve de validité serveur ; leur contenu sensible
+et leurs limites sont détaillés dans le [guide de sécurité](SECURITE.md).
+
+Le parcours **Mot de passe oublié** distingue e-mail, téléphone associé, PIN en
+six cases, A2F et nouveau mot de passe. Le champ A2F accepte TOTP ou code de
+secours sans changement de mode ; le serveur détermine le type de code.
+
+## Sécurité et administration
+
+**Sécurité et confidentialité** regroupe trois sections cohérentes :
+sécurisation du compte (mot de passe, PIN/verrouillage, A2F, e-mail de connexion),
+documents légaux, puis données personnelles (export, import, suppression).
+Les actions sensibles demandent une confirmation adaptée côté serveur.
+
+L’administrateur se connecte sur la même page, puis termine son changement
+de mot de passe initial et son A2F obligatoire avant de voir le panneau.
+Les sections Vue d’ensemble, Utilisateurs, Sécurité et Activité utilisent une
+barre latérale sur PC et une navigation inférieure sur mobile. Les tableaux et
+fiches exposent des métadonnées et compteurs, sans contenu financier ni secrets
+existants. Voir le [guide d’administration](ADMINISTRATION.md).
 
 ## Mode discret
 
@@ -78,7 +137,8 @@ explicite sur le bouton œil ou le réglage réaffiche les montants.
 Les paramètres conservent « Préférences rapides » en haut (thème, langue,
 devise), puis présentent les accès dans cet ordre : Sécurité et confidentialité,
 Données personnelles, Préférences avancées, Mettre à jour l’application, À propos.
-La double authentification est accessible depuis Sécurité et confidentialité.
+La double authentification est accessible dans la section de sécurisation
+de Sécurité et confidentialité, avec le mot de passe, le PIN et l’e-mail.
 Les deux réglages du mode discret sont regroupés dans Préférences avancées.
 L’entrée Limites, les alertes budgétaires et les réglages de notifications ont été
 retirés ; le suivi budgétaire reste accessible dans les statistiques mensuelles.
@@ -125,10 +185,9 @@ arrondit au centime (hors arrondis contractuels des échéances bancaires).
 Les comptes, catégories, investissements, budgets, simulations, exports, PIN,
 MFA et mises à jour PWA restent disponibles. Aucun calcul financier n’est modifié.
 
-Le réglage « Rappel mensuel » ne programmait aucune notification : il apparaît
-désormais comme une fonction à venir, sans interrupteur donnant l’impression
-qu’un rappel est actif. Les autorisations et alertes budgétaires existantes
-restent accessibles.
+Les anciens réglages de rappel et d’alertes ne constituent pas une fonction
+de notification active. Les entrées de notifications et d’alertes budgétaires
+ont été retirées des paramètres.
 
 ## Vérifications de l’interface
 
@@ -139,7 +198,9 @@ flutter test test/workspace_design_test.dart test/privacy_provider_test.dart tes
 flutter test test/simulation_projection_test.dart test/simulation_workspace_test.dart
 flutter test test/lazy_page_stack_test.dart test/settings_overview_test.dart test/web_typography_test.dart
 flutter test test/rendering_cost_test.dart
-node --test test/pwa_updates.test.cjs test/sw.test.cjs tool/privacy_gesture_test.cjs
+flutter test test/auth_draft_test.dart test/auth_step_actions_test.dart test/pin_lock_policy_test.dart test/startup_theme_test.dart
+flutter test --platform chrome test/auth_navigation_test.dart test/enter_pin_theme_test.dart test/mfa_enrollment_test.dart test/admin_page_test.dart test/native_auth_input_test.dart test/credential_autofill_web_test.dart
+node --test test/pwa_updates.test.cjs test/sw.test.cjs test/route_guard.test.cjs tool/privacy_gesture_test.cjs
 ```
 
 La matrice des composants couvre les six thèmes, trois tailles d’écran et un

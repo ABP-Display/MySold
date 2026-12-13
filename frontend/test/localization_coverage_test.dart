@@ -197,7 +197,7 @@ void main() {
       r'''(?:\.tr|_t|trParams)\(\s*(['"])((?:\\.|(?!\1).)*?)\1''',
     );
     final indirect = RegExp(
-      r'''(?:\b(?:title|subtitle|label|helperText|searchLabel|message)\s*:|\b(?:_statLine|_sectionTitle|_showUpdateMessage|_confirm|_result|cell)\(\s*)\s*(['"])((?:\\.|(?!\1).)*?)\1''',
+      r'''(?:\b(?:title|subtitle|label|helperText|searchLabel|message)\s*:|\b(?:_stat|_detailLine|_decoration|_statLine|_sectionTitle|_showUpdateMessage|_confirm|_result|cell)\(\s*)\s*(['"])((?:\\.|(?!\1).)*?)\1''',
     );
     final conditional = RegExp(
       r'''(?:\?|:|=>)\s*(['"])((?:\\.|(?!\1).)*?)\1''',

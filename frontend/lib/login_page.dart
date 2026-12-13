@@ -11,12 +11,14 @@ import 'package:mysold/widgets/auth_layout.dart';
 import 'package:mysold/data/local_auth.dart';
 import 'package:mysold/data/api_client.dart';
 import 'package:mysold/data/auth_draft.dart';
+import 'package:mysold/screens/settings/mfa_recovery_setup_page.dart';
 import 'package:mysold/widgets/auth_keyboard.dart';
 import 'package:mysold/widgets/auth_text_field.dart';
 import 'package:mysold/widgets/credential_autofill.dart';
 import 'package:mysold/services/public_documents.dart';
 import 'package:mysold/screens/settings/password_recovery_page.dart';
 import 'package:mysold/screens/settings/theme_settings.dart';
+import 'package:mysold/screens/admin/admin_page.dart';
 
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key});
@@ -31,6 +33,7 @@ class _LoginPageState extends State<LoginPage> with WidgetsBindingObserver {
   final passwordController = TextEditingController();
   final _mfaCode = TextEditingController();
   String? _challenge;
+  bool _authenticated = false;
   bool loading = false;
   bool obscurePassword = true;
   String? _error;
@@ -62,12 +65,15 @@ class _LoginPageState extends State<LoginPage> with WidgetsBindingObserver {
     }
   }
 
-  void _saveDraft() => AuthDraft.write('login', {
-    'email': emailController.text,
-    'password': passwordController.text,
-    'code': _mfaCode.text,
-    'challenge': _challenge,
-  });
+  void _saveDraft() {
+    if (_authenticated) return;
+    AuthDraft.write('login', {
+      'email': emailController.text,
+      'password': passwordController.text,
+      'code': _mfaCode.text,
+      'challenge': _challenge,
+    });
+  }
 
   Future<void> _openPasswordResetDialog({String? challenge}) async {
     final changed = await Navigator.of(context).push<bool>(
@@ -114,6 +120,14 @@ class _LoginPageState extends State<LoginPage> with WidgetsBindingObserver {
         setState(() => _error = context.tr('Erreur de connexion'));
         return;
       }
+      if (user.mfaReconfigurationRequired) {
+        _authenticated = true;
+        AuthDraft.clearAll();
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(builder: (_) => const MfaRecoverySetupPage()),
+        );
+        return;
+      }
       if (user.registrationPending) {
         final draft = AuthDraft.read('register');
         draft['password'] = passwordController.text;
@@ -126,6 +140,7 @@ class _LoginPageState extends State<LoginPage> with WidgetsBindingObserver {
         ).pushReplacement(MaterialPageRoute(builder: (_) => const Register()));
         return;
       }
+      _authenticated = true;
       AuthDraft.clearAll();
       TextInput.finishAutofillContext();
       final references = context.read<UserDataProvider>();
@@ -138,6 +153,17 @@ class _LoginPageState extends State<LoginPage> with WidgetsBindingObserver {
               UserPreferencesLoader(user: user, child: const EnterPinPage()),
         ),
       );
+    } on AdminRequired {
+      if (mounted) {
+        _authenticated = true;
+        _challenge = null;
+        AuthDraft.clearAll();
+        passwordController.clear();
+        _mfaCode.clear();
+        Navigator.of(
+          context,
+        ).pushReplacement(MaterialPageRoute(builder: (_) => const AdminPage()));
+      }
     } on PasswordChangeRequired catch (change) {
       if (mounted) {
         setState(() {
@@ -170,7 +196,9 @@ class _LoginPageState extends State<LoginPage> with WidgetsBindingObserver {
           ),
         );
     } finally {
-      if (mounted && context.read<AuthService>().currentUser == null)
+      if (mounted &&
+          context.read<AuthService>().currentUser == null &&
+          !LocalAuth.instance.administrator)
         _saveDraft();
       if (mounted) setState(() => loading = false);
     }

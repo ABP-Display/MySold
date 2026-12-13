@@ -20,6 +20,12 @@ fictives : dépenses et revenus du mois, statistiques mensuelles et annuelles.
 Chaque vue utilise une capture adaptée aux petits écrans ; l’aperçu social JPEG
 est au format 1 200 × 630 px. Les notices s’adaptent au thème du navigateur.
 
+La même page de connexion reconnaît le compte défini dans `MYSOLD_ADMIN_EMAIL`
+et ouvre le panneau, après changement du mot de passe initial et A2F obligatoire.
+L’entrée `/admin` sert à déclencher le premier jeton dans les logs, puis redirige
+vers `/` ; aucun lien administrateur n’est ajouté aux pages publiques.
+Voir le [guide d’administration](ADMINISTRATION.md).
+
 ## Configurer cette instance
 
 Conserver le `.env` et les données existants. Ajouter ou adapter uniquement les
@@ -77,9 +83,20 @@ Faire valider les informations juridiques selon le statut réel de l’exploitan
 | `/sitemap.xml` | Liste des cinq pages publiques, en URLs absolues |
 | `/robots.txt` | Consignes de parcours et lien vers le sitemap |
 | `/`, `/index.html` et `/app/` | Application privée, `noindex, follow` |
+| `/admin`, `/admin/` | Redirection 302 vers `/`, `noindex, nofollow, noarchive` et `no-store` ; absent du sitemap |
 
-Une page inconnue renvoie réellement **404**, avec une page de retour adaptée,
-et non un statut 200 accompagné de l’application. Les erreurs API restent en JSON.
+`robots.txt` exclut également `/admin`. Les API d’administration contrôlent
+leur session, le remplacement du mot de passe initial et l’A2F ; les directives
+de référencement ne remplacent pas ces contrôles d’accès.
+
+Une URL de page privée ou inconnue renvoie vers **`/` en HTTP 302**, sans conserver
+de destination fournie par l’URL. L’application choisit l’écran selon la session,
+l’état d’inscription, le PIN et le rôle administrateur. Les fragments privés
+ou inconnus (`/#/admin`, par exemple) reviennent également à la racine.
+Les pages publiques ci-dessus restent accessibles. Les ressources absentes
+conservent un statut **404**. Les appels API refusés restent en JSON avec leur
+statut d’erreur ; une navigation directe du navigateur vers une API refusée
+ou inconnue est redirigée vers `/`.
 Les liens sans slash final des pages publiques fonctionnent aussi derrière un
 reverse proxy HTTPS, sans redirection vers une adresse HTTP interne.
 
@@ -117,10 +134,26 @@ Manager transmet le chemin complet à Nginx MySold, sans le préfixer par `/api`
 ## Cookies et audience
 
 MySold n’intègre aucun outil de mesure d’audience ni publicité. Les pages
-publiques n’utilisent aucun stockage navigateur. L’application utilise son cookie
-de session, ses préférences et le cache technique de la PWA. Il n’y a donc pas de
-faux bandeau d’acceptation de traceurs publicitaires. Le lien « Cookies » décrit
-les fonctions existantes. Si un exploitant ajoute des traceurs non nécessaires,
+publiques n’utilisent aucun stockage navigateur. L’application utilise :
+
+- le cookie utilisateur `mysold_session`, au maximum 90 jours, chemin `/` ;
+- le cookie distinct `mysold_admin_session`, au maximum 12 heures pour une session
+  vérifiée ou 15 minutes pour une session initiale restreinte, chemin `/api` ;
+- les préférences locales, le cache technique PWA et des brouillons de
+  connexion/inscription dans le stockage de session du même onglet.
+
+Les cookies de session sont HttpOnly, SameSite Strict et Secure en HTTPS.
+Les brouillons peuvent contenir des identifiants et l’état A2F en cours ;
+ils sont nettoyés à la fin du parcours concerné ou à la déconnexion. Voir le
+[guide de sécurité](SECURITE.md) pour les limites de ce stockage.
+
+La dernière étape d’inscription impose une case d’acceptation des CGU, de la
+politique de confidentialité et de la notice cookies avant la création définitive
+du compte. Les liens ne sont pas répétés en pied de chaque étape. Le raccourci
+Cookies a été retiré de la connexion ; la notice reste accessible dans les
+documents légaux des paramètres et sur `/cookies/`.
+
+Aucun bandeau de traceurs publicitaires n’est ajouté. Si un exploitant ajoute des traceurs non nécessaires,
 il doit les bloquer avant consentement et permettre de refuser et de retirer
 l’accord aussi simplement. Une extension ajoutée au reverse proxy doit également
 être prise en compte.
@@ -134,7 +167,7 @@ du dépôt ; le renouvellement doit être resynchronisé depuis le proxy.
 - HTTPS valide et redirection HTTP vers HTTPS ; proxy et pare-feu sans accès HTTP direct distant.
 - `.env`, clés, sauvegardes et base non publiés ; seuls les ports web/proxy sont exposés.
 - Vérification manuelle des notices après renseignement de l’exploitant, de l’hébergeur et des durées.
-- Liens, images, boutons légaux de connexion/inscription et page 404.
+- Liens, images, boutons légaux, redirection des URL privées/inconnues et refus API.
 - Inscription autorisée ou fermée selon le public visé avec `ALLOW_REGISTRATION`.
 - Aucun ajout de suivi d’audience implicite au proxy, au CDN ou à la page.
 - Sauvegarde PostgreSQL **et** `data/keys`, avec procédure de restauration testée.
@@ -145,7 +178,10 @@ par `_test`.
 
 ## Suivi de la checklist officielle
 
-État au 21 novembre 2026 pour `mysold.ydoxide.fr`. Les fonctions présentes dans
+État historique au 21 novembre 2026 pour `mysold.ydoxide.fr`, conservé comme
+compte rendu des vérifications de cette date. Il ne valide pas le déploiement
+des évolutions ultérieures de l’administration ou de l’authentification.
+Les fonctions présentes dans
 le dépôt ne prouvent pas que les réglages correspondants sont actifs sur la VM.
 Le test communiqué par l’exploitant confirme un HTTP 200 en HTTPS sur le port
 TLS local d’Oracle, avec vérification du certificat. Il ne confirme pas à lui

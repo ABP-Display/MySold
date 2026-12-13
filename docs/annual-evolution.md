@@ -1,5 +1,10 @@
 # Évolution annuelle
 
+> **Document historique — fonctionnalité retirée.** Les taux d’évolution par
+> compte, catégorie et investissement ainsi que leurs références annuelles ne
+> sont plus actifs. Le texte ci-dessous décrit l’ancien fonctionnement, pas le
+> parcours actuel. Voir les [statistiques actuelles](../README.md#statistiques-et-vue-annuelle).
+
 Accès : Profil > Comptes, Catégories ou Investissements. Chaque ligne affiche
 son montant actuel et son taux d’évolution annuelle, sans rubrique supplémentaire
 dans le profil. Un clic ouvre la fiche de cet élément avec ses paramètres,

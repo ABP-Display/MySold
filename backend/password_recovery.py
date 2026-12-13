@@ -5,6 +5,8 @@ import secrets
 from datetime import timedelta
 from flask import jsonify, request
 from werkzeug.security import generate_password_hash, check_password_hash
+from security_events import record_event
+from password_policy import valid_password
 from phone_number import normalize_phone, mask_phone
 from encryption import read_master
 
@@ -122,9 +124,9 @@ def configure_recovery(app, connect, body, credentials, Problem, rate_limit,
         data = body()
         request_limit()
         password, confirmation = data.get('password'), data.get('confirmation')
-        if (not isinstance(password, str) or not 8 <= len(password) <= 256
+        if (not valid_password(password)
                 or not isinstance(confirmation, str) or password != confirmation):
-            raise Problem('Saisissez deux mots de passe identiques de 8 à 256 caractères.')
+            raise Problem('12 caractères minimum, majuscule, minuscule, chiffre et symbole.')
         with connect() as db:
             user, token = ticket(db, data, 'password')
             if not user:
@@ -135,6 +137,7 @@ def configure_recovery(app, connect, body, credentials, Problem, rate_limit,
                        (generate_password_hash(password, method='scrypt'), user['id']))
             for table in ('sessions', 'mfa_challenges', 'password_challenges'):
                 db.execute(f'DELETE FROM {table} WHERE user_id=%s', (user['id'],))
+            record_event(db, user['id'], 'password_recovered')
             response = jsonify(ok=True)
             response.delete_cookie('mysold_session', path='/')
             return response

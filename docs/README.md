@@ -32,7 +32,10 @@ rempli de données fictives. Ne pas publier une capture issue d’un compte rée
 Les captures brutes de transactions et de statistiques prises au téléphone
 restent ignorées par Git. L’aperçu Docker local peut les monter en lecture
 seule et les afficher avec `MYSOLD_SHOWCASE_LOCAL_CAPTURES=true`, uniquement
-pour une origine configurée sur la boucle locale. Ne pas activer cette option
+pour une origine configurée et une requête provenant de la boucle locale.
+Le Nginx interne remplace `X-Real-IP` ; un accès depuis le Wi-Fi reste refusé,
+même si l’origine canonique est `localhost`. Un proxy local qui masque
+l’adresse d’origine peut aussi rendre l’aperçu indisponible. Ne pas activer cette option
 sur un service exposé. La version GitHub Pages conserve les données fictives.
 Les écrans Paramètres et Simulation utilisés ici ne contiennent pas de données
 de compte.
@@ -43,6 +46,11 @@ versions WebP bureau et mobile ainsi que l’aperçu social à partir des PNG
 ## Guides
 
 - [Installation Docker](INSTALLATION.md)
+- [Administration, jeton initial et A2F obligatoire](ADMINISTRATION.md)
+- [Test local sur PC et téléphone en Wi-Fi](LOCAL_TEST.md)
+- [Authentification, chiffrement et limites](SECURITE.md)
 - [Publication et référencement](PUBLICATION.md)
 - [Sauvegardes et restauration](DONNEES.md)
+- [Interface et parcours d’authentification](DESIGN.md)
 - [Traductions](TRADUCTIONS.md)
+- [Revue de sécurité du 13 décembre 2026](reviews/2026-12-13-security.md)

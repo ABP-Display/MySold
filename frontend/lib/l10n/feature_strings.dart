@@ -5,6 +5,7 @@ import 'backup_strings.dart';
 import 'interface_strings.dart';
 import 'security_strings.dart';
 import 'recovery_strings.dart';
+import 'admin_strings.dart';
 
 // Application-owned text only. Never translate user-entered names or notes.
 const featureStrings = <String, List<String>>{
@@ -15,6 +16,7 @@ const featureStrings = <String, List<String>>{
   ...interfaceStrings,
   ...securityStrings,
   ...recoveryStrings,
+  ...adminStrings,
   'Affichage': ['Display', 'Pantalla', 'Anzeige', 'Visualizzazione', '表示'],
   'Taille de la police': [
     'Font size',

@@ -38,6 +38,8 @@ class AuthService {
       });
     } on MfaRequired {
       rethrow;
+    } on AdminRequired {
+      rethrow;
     } on PasswordChangeRequired {
       rethrow;
     } on ApiException {

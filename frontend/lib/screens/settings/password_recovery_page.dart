@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:mysold/models/password_policy.dart';
 import 'package:mysold/widgets/auth_text_field.dart';
 import 'package:flutter/services.dart';
 import 'package:mysold/data/api_client.dart';
@@ -377,11 +378,10 @@ class _PasswordRecoveryPageState extends State<PasswordRecoveryPage> {
                           ),
                         ),
                       ),
-                      validator: (v) =>
-                          v != null && v.length >= 8 && v.length <= 256
+                      validator: (v) => v != null && PasswordPolicy(v).valid
                           ? null
                           : context.tr(
-                              'Le mot de passe doit contenir de 8 à 256 caractères.',
+                              '12 caractères minimum, majuscule, minuscule, chiffre et symbole.',
                             ),
                     ),
                     const SizedBox(height: 16),

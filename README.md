@@ -27,17 +27,19 @@ docker compose up -d --build
 ```
 
 Ouvrir **http://localhost:28080**, puis choisir **Créer un compte**. Le mot de
-passe du compte et le PIN sont choisis sur le site ; aucun compte par défaut
-n’est créé. Si Docker exige les droits administrateur, préfixer les commandes
-Docker par `sudo`.
+passe du compte et le PIN sont choisis sur le site ; aucun compte utilisateur
+par défaut n’est créé. Un compte administrateur distinct peut être activé dans
+`.env`, avec un jeton initial généré à la première visite de `/admin`. Si Docker
+exige les droits administrateur, préfixer les commandes Docker par `sudo`.
 
 Le modèle `.env.example` contient des valeurs génériques et des commentaires.
 Après la copie, renseigner **`POSTGRES_PASSWORD`** dans `.env` avant le lancement ;
 le nom de base (`POSTGRES_DB`), l’utilisateur (`POSTGRES_USER`) et l’adresse du
 site sont personnalisables. Une valeur de mot de passe vide bloque le lancement.
 Compose crée `data/postgres`, `data/backups` et `data/keys`. Le service ponctuel
-`keys` initialise une clé maître aléatoire privée ; les mots de passe restent
-choisis par l’administrateur et les utilisateurs. Aucun `.env` n’est modifié.
+`keys` initialise une clé maître aléatoire privée ; le mot de passe PostgreSQL
+reste celui choisi dans `.env`. Les utilisateurs choisissent leurs identifiants
+sur le site. Aucun `.env` n’est modifié.
 
 ### Domaine personnel ou accès distant
 
@@ -57,6 +59,7 @@ joindre MySold en HTTP sur `28080` s’il est sur le même serveur, ou en HTTPS 
 `28443` s’il est distant. Le [guide HTTPS Oracle](docs/HTTPS_ORACLE.md) détaille ce trajet.
 L’accès distant exige HTTPS : les origines HTTP distantes sont refusées, même
 si elles figurent dans `APP_ORIGIN`. HTTP reste autorisé sur la boucle locale.
+Une exception explicite de développement permet les [tests Wi-Fi sur téléphone](docs/LOCAL_TEST.md).
 `localhost` désigne l’ordinateur sur lequel le navigateur est ouvert.
 
 Conserver `.env` privé et utiliser un mot de passe long et unique. Les mots de
@@ -74,6 +77,10 @@ Le [guide de publication](docs/PUBLICATION.md) présente les pages publiques,
 les informations légales de l’instance et les réglages du référencement.
 Le [guide HTTPS Oracle](docs/HTTPS_ORACLE.md) active TLS dans le Nginx existant
 pour un reverse proxy distant, sans service supplémentaire ni nouveau domaine.
+Le [guide d’administration](docs/ADMINISTRATION.md) décrit le compte spécial,
+son A2F obligatoire et les réinitialisations utilisateur. Voir aussi les
+[tests locaux et Wi-Fi](docs/LOCAL_TEST.md), les [garanties de sécurité](docs/SECURITE.md)
+et l’[index des guides](docs/README.md#guides).
 
 ### Mises à jour
 
@@ -168,12 +175,17 @@ db : PostgreSQL + dossier data/postgres
 - `frontend/lib/data/` : client HTTP, session locale et accès aux documents.
 - `frontend/lib/services/budget_service.dart` : logique de gestion financière.
 - `backend/` : authentification, validation, accès SQL et commandes administrateur.
+- `backend/administration.py` et `account_maintenance.py` : identité administrateur,
+  A2F obligatoire, métriques, journal d’activité et mots de passe temporaires.
+- `frontend/lib/screens/admin/` : panneau d’administration responsive.
 - `backend/schema.sql` : création idempotente des tables et index.
 - `compose.yaml` : services applicatifs et initialisation ponctuelle des clés.
 
 Les échanges publics utilisent HTTPS/TLS via votre proxy. Les documents et
-secrets 2AF sont chiffrés en AES-256-GCM avec une clé distincte par utilisateur,
-protégée par la clé maître de l’instance. Le serveur peut les déchiffrer pour
+secrets 2AF utilisateurs sont chiffrés en AES-256-GCM avec une clé distincte
+par utilisateur, protégée par la clé maître de l’instance. Les facteurs A2F
+administrateur sont chiffrés directement sous cette clé maître avec des usages
+authentifiés distincts. Le serveur peut les déchiffrer pour
 fonctionner. Voir les [garanties et limites](docs/SECURITE.md), ainsi que les
 [consignes de sauvegarde des clés](docs/DONNEES.md).
 
@@ -206,6 +218,7 @@ pas conservées par le service worker.
 | `APP_ORIGIN` | Origines autorisées pour les écritures, séparées par des virgules ; modèle local : `http://localhost:28080` |
 | `COOKIE_SECURE` | `true` lorsque l’accès au site utilise HTTPS |
 | `ALLOW_REGISTRATION` | `false` pour fermer les nouvelles inscriptions |
+| `MYSOLD_ADMIN_EMAIL` | Adresse du compte administrateur ; vide pour le désactiver. Jeton initial dans les logs après visite de `/admin`, puis changement de mot de passe et A2F obligatoires |
 | `MYSOLD_REPOSITORY` | Dépôt GitHub public publiant les releases Web ; défaut `ABP-Display/MySold` |
 | `WEB_DOCKERFILE`, `FLUTTER_VERSION` | `Dockerfile.source` pour compiler Flutter avec le SDK choisi ; défaut `Dockerfile` et `3.44.0` |
 
@@ -231,6 +244,8 @@ APP_ORIGIN=http://localhost:28080,https://finances.votre-domaine.fr
 ```
 
 Pour un accès direct depuis un autre appareil, utiliser une origine HTTPS valide.
+Le [guide de test local](docs/LOCAL_TEST.md) décrit l’exception de développement
+HTTP sur IPv4 privée, avec activation séparée dans le client et l’API.
 Si `WEB_PORT` change, adapter aussi le port de l’origine HTTP correspondante.
 Une valeur vide n’autorise aucune écriture. Les jokers ne sont pas pris en charge.
 Une origine absente ou non autorisée entraîne une réponse `403 Origine refusée`
@@ -350,116 +365,141 @@ identifiants de connexion, des sessions ou de la configuration du serveur.
 
 ## Comptes et sécurité
 
-Les mots de passe utilisent scrypt. Les sessions utilisent un cookie HttpOnly,
-SameSite Strict, expirent après sept jours et sont stockées hachées en base.
-Les écritures exigent un en-tête applicatif et une origine présente dans
-`APP_ORIGIN`. L’API
-vérifie l’utilisateur propriétaire, les références, les montants et les lots
-d’écritures atomiques. Les accès SQL utilisent des paramètres.
+Les mots de passe sont hachés avec scrypt. Les sessions utilisateurs utilisent
+le cookie `mysold_session`, HttpOnly, SameSite Strict et Secure en HTTPS, avec
+une durée maximale de **90 jours** ; les jetons sont hachés en base. Les écritures
+exigent `X-MySold-Request: 1` et une origine exacte autorisée dans `APP_ORIGIN`.
+L’API contrôle les propriétaires, références, montants et lots atomiques avec
+des requêtes SQL paramétrées. L’administration utilise une identité, un cookie
+et des autorisations distincts ; sa session complète dure au maximum 12 heures.
 
-Le PIN conserve son rôle de verrouillage d’interface. Il ne chiffre pas la base
-et ne remplace pas la connexion par mot de passe. La suppression du compte
-requiert aussi une confirmation du mot de passe côté serveur ; les données
-actives et les sessions sont supprimées dans la même transaction.
+### Création de compte
 
-### Double authentification (MFA)
+Les URL de pages privées ou inconnues saisies directement, ainsi que les
+fragments tels que `/#/admin`, reviennent à `/`. L’écran est choisi à partir
+de la session et des contrôles d’inscription, de PIN et de rôle. Les pages
+publiques (`/presentation`, notices légales) restent accessibles. Les API
+conservent leurs contrôles d’accès et leurs erreurs pour les appels applicatifs.
 
-La création de compte propose une **quatrième étape facultative** : scanner le
-QR code ou copier la clé dans son application d’authentification, puis confirmer
-un code à six chiffres. La protection devient active uniquement après validation
-par le serveur. Le bouton **Passer pour le moment** termine l’inscription sans
-activer la 2FA. Après activation, sauvegarder les codes de secours affichés avant
-d’accéder à son espace.
+Le formulaire suit cinq étapes :
 
-Dans **Profil → Paramètres → Sécurité et confidentialité → Double authentification**, saisir son mot de passe
-actuel, puis scanner le QR code avec une application compatible TOTP, ou saisir
-la clé manuellement. Confirmer un premier code à six chiffres pour activer la
-protection. Le QR code est généré dans le navigateur, sans service externe.
-La configuration en attente expire après dix minutes et ne bloque pas la
-connexion tant qu’elle n’a pas été confirmée.
+1. **Préférences** : thème, langue et devise, appliqués immédiatement.
+2. **Informations personnelles** : nom, prénom, e-mail et téléphone.
+3. **Mot de passe** : 12 à 256 caractères, majuscule, minuscule, chiffre et symbole,
+   avec critères validés en direct, confirmation et copier-coller.
+4. **A2F facultative** : QR code ou clé avec bouton Copier, validation TOTP puis
+   sauvegarde des codes de secours. Passer affiche un avertissement et mène au PIN.
+5. **PIN et sécurité de l’application** : PIN à six cases, fréquence et délai
+   de verrouillage, puis case obligatoire d’acceptation des CGU, de la politique
+   de confidentialité et de la notice cookies avant **Créer mon compte**.
 
-Enregistrer les dix codes de secours affichés à l’activation dans un endroit sûr,
-distinct de l’appareil utilisé comme authentificateur. Ils ne sont affichés
-qu’une fois et chacun ne peut servir qu’une fois. Ils permettent de se connecter
-si l’authentificateur est perdu. Les paramètres permettent de les renouveler
-(les anciens deviennent invalides), ou de désactiver le MFA, en confirmant le
-mot de passe et un code TOTP ou de secours valide. Ces changements ferment les
-autres sessions du compte.
+Le PIN est réglé par défaut sur **Toujours**, avec un délai de **cinq minutes**.
+Le choix **Jamais** affiche un avertissement rouge : le PIN reste demandé lors
+d’une nouvelle connexion au compte, mais plus au simple retour dans l’application.
+Les préférences sont enregistrées et appliquées dès la première connexion,
+y compris sur les écrans de saisie du PIN et de chargement.
 
-À la connexion, le mot de passe est suivi du code d’authentificateur ou de
-secours. Aucune session du compte n’est créée avant cette seconde vérification.
-Cette étape expire après cinq minutes et les tentatives sont limitées côté
-serveur. Les codes TOTP changent toutes les trente secondes ; un code déjà
-accepté ne peut pas être réutilisé. Attendre le code suivant si nécessaire.
-Activer la synchronisation automatique de l’heure sur le serveur et les appareils.
-Le PIN reste un verrou d’interface séparé, présenté après la connexion.
+Les informations et l’étape sont conservées dans le même onglet pendant un
+changement d’application ou une actualisation, dans les limites des délais
+serveur. Le brouillon contient aussi les secrets saisis : voir les
+[formulaires et leur stockage](#formulaires-et-extensions-du-navigateur).
+Un compte provisoire peut exister pendant le parcours ; les accès financiers
+restent bloqués tant que toutes les étapes ne sont pas terminées.
 
-Les secrets TOTP sont stockés dans des tables d’authentification distinctes des
-documents utilisateur et ne figurent pas dans les exports CSV. Les codes de
-secours sont conservés uniquement sous forme de condensats. Une sauvegarde
-PostgreSQL contient les secrets TOTP : la protéger comme les autres données
-sensibles de l’instance. Une réinitialisation de mot de passe ne retire pas le
-MFA ; conserver les codes de secours avant de quitter l’écran d’activation.
+### Paramètres de sécurité et confidentialité
 
-Les tables MFA sont ajoutées automatiquement au démarrage de l’API après
-`docker compose up -d --build`, y compris sur une instance existante.
+Dans **Profil → Paramètres → Sécurité et confidentialité**, trois sections
+regroupent les actions :
+
+- **Sécurisation du compte** : mot de passe, PIN et verrouillage, A2F, e-mail de connexion.
+- **Documents légaux** : CGU, confidentialité, cookies et mentions légales.
+- **Mes données** : export, import et suppression du compte.
+
+Changer le mot de passe ou l’e-mail exige le mot de passe actuel et, si elle est
+activée, l’A2F par TOTP ou code de secours. Les autres sessions sont fermées ;
+la session courante et les protections du compte sont conservées.
+Le PIN verrouille l’interface : il ne chiffre pas la base et ne remplace pas
+l’authentification serveur. Supprimer le compte exige aussi le mot de passe
+et supprime les données actives et les sessions dans une même transaction.
+
+### Double authentification (A2F / MFA)
+
+L’inscription et les paramètres proposent un QR code généré localement ou une
+clé sélectionnable avec bouton de copie. Confirmer un code TOTP à six chiffres
+pour activer la protection. Une configuration en attente expire après dix minutes.
+Le retour depuis l’écran des codes de secours demande confirmation : refaire
+la configuration change la clé et les codes.
+
+Enregistrer les **dix codes de secours**, chacun à usage unique, dans un endroit
+sûr. L’étape de sauvegarde peut être reprise pendant le parcours valide ; une
+fois terminée, les codes ne sont pas consultables comme une liste permanente.
+Les paramètres permettent de les renouveler ou de désactiver l’A2F après
+confirmation du mot de passe et d’un code TOTP ou de secours. Les anciens codes
+renouvelés sont invalidés et les autres sessions du compte sont fermées.
+
+À la connexion, un **champ unique** accepte le TOTP ou un code de secours :
+le serveur essaie le TOTP puis le code de secours. Aucune session utilisateur
+n’est délivrée avant cette vérification. Le challenge dure cinq minutes et les
+tentatives sont limitées. Les codes TOTP changent toutes les trente secondes ;
+un code déjà accepté ne peut pas être réutilisé. Garder l’heure synchronisée.
+
+Les secrets sont chiffrés dans les tables d’authentification et exclus des CSV ;
+les codes de secours sont hachés. Réinitialiser le mot de passe ne retire ni
+l’A2F ni le PIN. Sans A2F, un rappel après le PIN propose son activation à chaque
+nouvelle connexion ; **Plus tard** reste possible. L’A2F est obligatoire pour
+le compte administrateur.
 
 ### Mot de passe oublié
 
-Depuis la connexion, **Mot de passe oublié** ouvre une page de récupération :
-e-mail, numéro de téléphone du profil, PIN à six chiffres, code TOTP de l’authentificateur, puis nouveau mot de
-passe saisi deux fois. Le PIN et le TOTP doivent déjà être configurés.
-Les codes de secours TOTP ne remplacent pas le code de l’authentificateur dans
-ce parcours. Sans ces protections, contacter l’administrateur de l’instance.
-L’étape téléphone affiche uniquement les deux premiers et deux derniers chiffres
-du numéro, séparés par des astérisques. Le numéro complet n’est jamais renvoyé.
-Les espaces et séparateurs sont ignorés et les préfixes internationaux `+` et
-`00` sont équivalents ; les formats nationaux ne sont pas convertis en préfixe
-international automatiquement. Il s’agit d’une vérification du numéro connu,
-pas d’une preuve de possession par SMS. L’indice masqué révèle quatre chiffres :
-le point d’accès est donc limité en tentatives, comme les étapes suivantes.
+Le parcours distingue cinq étapes : **e-mail → téléphone associé → PIN à six
+cases → TOTP ou code de secours dans le même champ → nouveau mot de passe et
+confirmation**. Téléphone, PIN et A2F doivent déjà être configurés ; sinon,
+contacter l’administrateur pour un mot de passe temporaire.
 
-Chaque étape utilise un jeton distinct, à usage unique et valable cinq minutes.
-Les tentatives sont limitées par adresse, utilisateur et jeton. L’écran ne confirme
-pas explicitement l’existence d’une adresse e-mail et affiche aussi un indice
-fictif pour une adresse inconnue. La récupération ne connecte pas
-automatiquement l’utilisateur et ferme ses anciennes sessions.
+Le téléphone est une vérification d’information connue, sans SMS. Seuls ses
+deux premiers et deux derniers chiffres sont indiqués. Espaces et séparateurs
+sont ignorés ; les préfixes internationaux `+` et `00` sont équivalents, sans
+conversion automatique d’un numéro national. Un indice fictif est également
+fourni pour les adresses inconnues.
 
-### Mot de passe temporaire administrateur
+Chaque étape utilise un jeton distinct, à usage unique, valable cinq minutes,
+avec limitations par adresse, utilisateur et jeton. Le serveur essaie le TOTP
+puis un code de secours avant de refuser l’A2F. La récupération ferme les
+anciennes sessions et vérifications en attente, sans connexion automatique ni
+réinitialisation du PIN ou de l’A2F. Tout nouveau mot de passe exige 12 à 256
+caractères, majuscule, minuscule, chiffre et symbole, y compris après récupération
+ou depuis les commandes serveur. Voir le [guide de sécurité](docs/SECURITE.md).
 
-Après vérification de l’identité du titulaire, l’administrateur peut générer un
-mot de passe provisoire depuis la machine qui héberge MySold :
+### Administration et mots de passe temporaires
+
+Définir `MYSOLD_ADMIN_EMAIL` dans `.env` pour activer le compte spécial. À la
+première visite de `/admin`, l’API affiche une seule fois dans ses logs un jeton
+initial valable 24 heures. Se connecter depuis la page principale, remplacer
+ce mot de passe puis configurer l’A2F obligatoire et sauvegarder ses codes.
+Voir le [guide d’administration](docs/ADMINISTRATION.md) pour le panneau,
+les sessions, les métriques et le renouvellement du jeton.
+
+Le panneau comprend un tableau de bord avec courbes d’activité sur 30 jours,
+une page Utilisateurs (10 comptes par défaut, choix de 25 ou 50), des fiches
+avec historique individuel et des journaux filtrables. Les connexions et
+événements de sécurité sont journalisés à partir de cette version, sans
+enregistrer les secrets ni les données financières.
+
+L’administrateur peut générer un mot de passe temporaire utilisateur depuis
+le panneau, après confirmation de son propre mot de passe, ou depuis le serveur :
 
 ```sh
-sudo docker compose exec api python manage.py temporary-password utilisateur@example.fr
+docker compose exec api python manage.py temporary-password utilisateur@example.fr
 ```
 
-La commande affiche une fois un mot de passe aléatoire valable **24 heures**.
-Le transmettre par un canal privé, jamais dans une issue GitHub ou des logs partagés.
-Les anciennes sessions sont révoquées. À la connexion, le titulaire doit saisir et
-confirmer un **nouveau** mot de passe avant de pouvoir accéder à ses données.
-Le TOTP reste demandé s’il est activé ; le PIN n’est ni modifié ni désactivé.
+Le secret est affiché une fois, valable **24 heures** et à transmettre par canal
+privé après vérification de l’identité. Les anciennes sessions sont révoquées.
+Le titulaire confirme son A2F si elle est activée, choisit un mot de passe
+différent, puis se reconnecte. Le PIN et l’A2F sont conservés.
 
-La commande existante `reset-password utilisateur@example.fr` permet également
-de saisir manuellement un mot de passe **temporaire**, sans l’afficher, avec les
+`reset-password utilisateur@example.fr` permet aussi une saisie manuelle
+du mot de passe temporaire sans l’afficher. Les deux commandes partagent les
 mêmes règles d’expiration et de remplacement obligatoire.
-La migration des tables nécessaires se fait au démarrage de l’API.
-
-Procédure pour l’administrateur :
-1. Vérifier l’identité du titulaire avant toute réinitialisation.
-2. Se placer dans le dossier de l’instance puis exécuter la commande ci-dessus.
-3. Transmettre le mot de passe provisoire par un canal privé ; ne jamais publier
-   la sortie de cette commande dans une capture, un ticket ou une issue.
-4. Le titulaire se connecte avec ce mot de passe, valide son TOTP s’il est activé,
-   puis choisit et confirme un mot de passe différent.
-5. Il se reconnecte avec le nouveau mot de passe. Le PIN et le TOTP restent en place.
-   Si les 24 heures sont écoulées, générer un nouveau mot de passe provisoire :
-   l’ancien mot de passe et ses jetons deviennent inutilisables.
-
-À chaque nouvelle connexion sans TOTP, un rappel après le PIN propose son
-activation. Le choix « Plus tard » reste possible, mais le rappel revient à la
-connexion suivante. Il n’est pas affiché à chaque simple retour de l’application
-depuis l’arrière-plan.
 
 ### Transferts entre compte personnel et compte partagé
 
@@ -490,6 +530,7 @@ Les volumes sont déclarés directement dans `compose.yaml` :
 data/
   postgres/                  base PostgreSQL complète
   backups/                   emplacement des exports de la base
+  keys/master.key            clé maître indispensable à la restauration
 ```
 
 Docker crée ces dossiers au démarrage. `data/` et `.env` sont exclus de Git.
@@ -505,7 +546,8 @@ docker compose exec db sh -ec 'umask 077; pg_dump -U "$POSTGRES_USER" -d "$POSTG
 
 Le [guide des données](docs/DONNEES.md) décrit la restauration, la copie vers un
 autre serveur et les permissions. Les exports contiennent les comptes et les
-secrets MFA : conserver une copie privée hors du serveur.
+secrets MFA chiffrés : conserver une copie privée hors du serveur, avec la clé
+maître correspondante conservée séparément si possible.
 
 ## Vérifications
 
@@ -527,20 +569,22 @@ sur localhost et son propre stockage. Sur Linux, les droits root permettent de
 nettoyer les fichiers PostgreSQL appartenant au conteneur après le test.
 Il ne démarre pas le projet de l’utilisateur.
 
-Les tests d’intégration de l’API exigent une base séparée dont le nom se termine par
-`_test`. Ils refusent la base d’application normale et réinitialisent uniquement
-leur base de test.
+Les tests d’intégration exigent une base distincte dont le nom finit par `_test`
+et réinitialisent son contenu. Les exécuter sur l’instance de développement
+isolée du [guide local](docs/LOCAL_TEST.md), jamais sur une base réelle.
+Depuis la racine du dépôt, après avoir démarré cette instance :
 
 ```sh
-docker compose exec db sh -ec 'createdb -U "$POSTGRES_USER" mysold_test'
-docker compose exec -e POSTGRES_DB=mysold_test api python -m unittest -v test_api test_mfa test_totp test_origin_policy test_encryption
+docker compose --project-name mysold-local --env-file .env.local -f compose.local.yaml exec db sh -ec 'createdb -U "$POSTGRES_USER" mysold_test'
+docker compose --project-name mysold-local --env-file .env.local -f compose.local.yaml exec -e POSTGRES_DB=mysold_test -e MYSOLD_ADMIN_EMAIL= api python -m unittest -v test_api test_mfa test_totp test_origin_policy test_encryption test_registration test_password_recovery test_account_credentials test_administration test_admin_mfa
 ```
 
-Si la base de test existe déjà, ne répéter que la seconde commande. Les tests
-couvrent l’isolation, les écritures atomiques, les débits concurrents, les
-investissements, les références, la suppression et les requêtes filtrées. Ils
-vérifient aussi l’intégrité AES, les clés distinctes, la migration avec reprise,
-le refus d’une mauvaise clé et la conservation des secrets 2AF.
+Si la base `mysold_test` existe déjà, ne répéter que la seconde commande.
+Le processus de test utilise les clés de l’instance de développement ; la base
+et les clés de production ne sont pas concernées. Ces tests couvrent notamment
+l’isolation, les écritures atomiques, le chiffrement et les migrations, le
+parcours d’inscription, la récupération par TOTP ou code de secours, les
+changements d’identifiants et l’administration avec A2F obligatoire.
 
 Pour travailler sur l’interface avec Flutter installé :
 
@@ -613,13 +657,14 @@ compresse les scripts et fichiers WebAssembly avec gzip lorsque le navigateur
 l’accepte. Après une modification, reconstruire et numéroter la PWA avec les
 commandes ci-dessus (ou reconstruire l’image Docker), puis appliquer sa mise à jour.
 
-Le démarrage et le chargement après le PIN affichent un fond noir, le logo
-et un indicateur animé, y compris avec un thème clair. Le fond HTML couvre aussi
-l’attente précédant la première image Flutter. Le mouvement est réduit lorsque
+Le démarrage et le chargement après le PIN suivent le thème choisi, avec le logo
+dans un cadre noir aux coins arrondis et un indicateur animé. Le fond HTML reprend
+aussi le thème mémorisé avant la première image Flutter ; sans compte connecté,
+la page de connexion utilise le thème Sombre par défaut. Le mouvement est réduit lorsque
 cette préférence est activée sur l’appareil. Le chargement initial de « Mois »
 porte uniquement sur le mois affiché, avec un cache borné à six mois consultés,
 sans lecture systématique de l’année entière.
-L’écran noir avec logo est réservé au démarrage et au déverrouillage. Lors de la
+L’écran de chargement avec logo est réservé au démarrage et au déverrouillage. Lors de la
 navigation, les données déjà chargées sont affichées immédiatement, y compris
 pour un mois ou une année récupérés du cache. Une première lecture non disponible
 garde le titre et le sélecteur visibles avec une progression discrète. Un retour
@@ -720,30 +765,39 @@ isolé. Ce scénario n’accède ni à l’API ni aux données utilisateur.
 
 ## Formulaires et extensions du navigateur
 
-Les étapes d’inscription conservent les identifiants déjà saisis dans le même
-groupe d’autofill jusqu’à la création du compte. Les formulaires de confirmation
-contiennent aussi l’identifiant du compte, y compris lorsque l’accessibilité est
-activée. Les confirmations PIN ne demandent pas d’enregistrement du mot de passe.
+Les champs d’authentification web utilisent de vrais éléments HTML, intégrés
+dans les composants Flutter : focus, clavier mobile, sélection, surlignage et
+menu Copier/Coller restent gérés par le navigateur. Un appui hors des champs
+retire le focus. Les mots de passe comportent un bouton œil ; la sélection
+du texte révélé permet sa copie. La clé A2F dispose aussi d’un bouton de copie,
+avec un repli pour les essais HTTP sur réseau local.
 
-La connexion, l’inscription et les confirmations du mot de passe utilisent les
-groupes d’autoremplissage natifs Flutter et les indications HTML standard
-`username`, `current-password` ou `new-password`. Sans accessibilité activée,
-le formulaire HTML natif est créé lorsqu’un champ reçoit le focus. Si
-l’accessibilité est activée, le pont complémentaire identifie aussi les champs
-sémantiques avec `name` et un `id` stable. Le remplissage des champs sans
-focus est transmis aux contrôleurs Flutter via les événements `input`/`change` ;
-une dernière synchronisation précède la validation, y compris si le gestionnaire
-ne déclenche pas d’événement. L’identifiant est associé aux mots de passe dans
-le même formulaire. Le PIN et les codes 2AF restent distincts des identifiants.
+Seuls l’e-mail et le mot de passe des formulaires de connexion et d’inscription
+sont proposés à l’enregistrement des identifiants. PIN, codes A2F, confirmations
+et vérifications ponctuelles n’activent pas cet enregistrement. Les indications
+d’autoremplissage distinguent identifiant, mot de passe et code à usage unique.
+Le navigateur et le gestionnaire restent responsables des propositions affichées.
 
-Cette compatibilité commune vise les gestionnaires intégrés et les extensions,
-dont Bitwarden. Les tests simulent leurs événements standards avec des données
-fictives ; ils n’utilisent pas de coffre réel. Le navigateur et l’extension
-restent responsables de leurs propositions de remplissage/enregistrement.
-La synchronisation ne journalise ni ne stocke les secrets ; ses observateurs
-et son accès à l’arbre sémantique sont libérés en quittant les formulaires.
-Les tests du DOM s’exécutent avec `flutter test --platform chrome
-test/credential_autofill_web_test.dart` depuis `frontend/`.
+Pour reprendre après un changement d’application ou une actualisation, les
+brouillons de connexion/inscription utilisent **`sessionStorage` dans l’onglet**
+et un repli en mémoire si ce stockage est indisponible. Ils peuvent contenir
+mot de passe, PIN, informations personnelles, préférences et état A2F en cours.
+Ce stockage n’est pas chiffré par MySold et n’est pas une sauvegarde : ne pas
+partager un onglet en cours de création. Les brouillons sont nettoyés à la fin
+du parcours concerné ou à la déconnexion. Leur reprise n’allonge pas la validité
+des jetons et ne garantit pas la conservation après fermeture de l’onglet.
+
+La configuration A2F administrateur utilise, elle, un état serveur chiffré pour
+retrouver sa clé et son étape de codes de secours dans une session encore valide.
+L’accessibilité demandée par un lecteur d’écran reste disponible ; le formulaire
+ne force pas son activation globale.
+
+Les tests emploient des identifiants fictifs, sans coffre réel. Depuis
+`frontend/`, les scénarios DOM utilisent Chrome :
+
+```sh
+flutter test --platform chrome test/native_auth_input_test.dart test/credential_autofill_web_test.dart
+```
 
 Une exception citant `bootstrap-autofill-overlay.js` et
 `AutofillInlineMenuContentService` correspond au script d’une extension de

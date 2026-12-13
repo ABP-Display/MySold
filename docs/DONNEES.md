@@ -67,6 +67,22 @@ contiennent des données financières et secrets MFA chiffrés, ainsi que des
 métadonnées, adresses e-mail, mots de passe hachés et sessions. Un export CSV de l’application ne remplace pas cette
 sauvegarde PostgreSQL. La rétention des exports est gérée par l’administrateur.
 
+Le dump inclut aussi l’identité administrateur, ses sessions et challenges,
+ses facteurs A2F chiffrés, ses codes de secours hachés et son journal d’activité.
+Le journal de sécurité des utilisateurs est également inclus : type d’événement,
+identifiant du compte et date, sans corps de requête ni secret. Il est supprimé
+avec le compte. Le stockage logique attribué par utilisateur dans le panneau
+ne comprend pas ces lignes de journal ; la taille totale PostgreSQL les inclut.
+Le PIN utilisateur est une empreinte conservée dans le profil chiffré.
+Les brouillons de connexion/inscription, limités au stockage de session du
+navigateur, ne font partie ni du dump serveur ni des exports CSV.
+
+Le panneau administrateur distingue la taille totale PostgreSQL du **stockage
+attribué par utilisateur**. Cette dernière mesure additionne des lignes logiques,
+y compris les comptes partagés possédés ; elle exclut notamment les index,
+les sauvegardes et les pages libres. Elle ne sert pas à dimensionner seule une
+sauvegarde ou l’espace disque. Voir le [guide d’administration](ADMINISTRATION.md).
+
 ## Copier une instance sur un autre serveur
 
 La copie physique nécessite une base arrêtée proprement, la même version
@@ -97,6 +113,10 @@ si l’adresse du site change. Démarrer normalement :
 ```sh
 docker compose up -d --build
 ```
+
+Conserver aussi `MYSOLD_ADMIN_EMAIL` pour retrouver la même identité administrateur.
+Une valeur vide désactive son accès ; une autre adresse remplace l’ancienne
+identité et sa configuration A2F au démarrage de l’API.
 
 Ne pas extraire une archive par-dessus une instance déjà remplie. Vérifier les
 comptes et montants sur la destination avant de retirer l’instance source.
@@ -141,7 +161,16 @@ restaurés avec les tables et la clé maître originale. Un export ancien,
 antérieur au chiffrement, sera chiffré au premier démarrage ; pour un dump
 chiffré, une nouvelle clé ne fonctionne pas.
 
+Avant le premier démarrage de l’API restaurée, reprendre également la valeur
+`MYSOLD_ADMIN_EMAIL` de la source si l’administration était activée. Une adresse
+différente supprime l’ancienne identité administrateur et son A2F ; une valeur
+vide désactive l’accès et ferme ses sessions et challenges.
+Le renouvellement d’un mot de passe utilisateur ou administrateur ne remplace
+pas la clé maître et ne désactive pas l’A2F existante.
+
 Le [guide d’installation](INSTALLATION.md) présente le domaine et les mises à jour.
+Le [guide local](LOCAL_TEST.md) décrit le Compose de développement, qui utilise
+des volumes nommés distincts au lieu des chemins `data/` ci-dessus.
 
 ## Anciennes copies en clair
 

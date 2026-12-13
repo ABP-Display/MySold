@@ -26,6 +26,13 @@ avant la première initialisation. Compose crée les dossiers persistants
 ponctuel `keys` crée automatiquement une clé maître privée de 32 octets, sans
 l’afficher. Aucun compte utilisateur ni mot de passe par défaut n’est créé.
 
+Un compte administrateur distinct est facultatif : renseigner
+`MYSOLD_ADMIN_EMAIL=admin@example.com` avec sa propre adresse dans `.env`.
+La première visite de `/admin` génère un jeton initial dans les logs API,
+valable 24 heures. La connexion passe ensuite par la page habituelle, avec
+changement du mot de passe et A2F obligatoires. Voir le
+[guide d’administration](ADMINISTRATION.md) avant de l’activer.
+
 ## Personnaliser le fichier `.env`
 
 La configuration se fait uniquement dans `.env`, copié depuis le modèle :
@@ -69,11 +76,14 @@ utiliser une adresse joignable du serveur, ou un réseau Docker partagé avec
 
 ### Accès local et distant
 
-HTTP est réservé à `localhost`, `127.0.0.1` et `[::1]` pour les installations
-locales. L’accès distant par IP ou domaine exige un certificat HTTPS valide,
+Avec la configuration standard, HTTP est réservé à `localhost`, `127.0.0.1` et
+`[::1]`. L’accès distant par IP ou domaine exige un certificat HTTPS valide,
 y compris sur le réseau local. Le client ne transmet pas de données vers une
 origine HTTP distante et l’API refuse ses écritures même si elle est autorisée
-dans `.env`. Pour une PWA sur téléphone, utiliser un domaine HTTPS accessible.
+dans `.env`. Pour une PWA sur téléphone, utiliser
+un domaine HTTPS accessible. Le [guide de test Wi-Fi](LOCAL_TEST.md) fournit
+une configuration de développement séparée avec exception HTTP sur IPv4 privée,
+activée explicitement dans le frontend et l’API.
 
 Le proxy doit rediriger HTTP vers HTTPS, utiliser TLS 1.2 ou 1.3 et remplacer
 `X-Forwarded-Proto` par le protocole public réel (`https`). MySold ajoute alors
@@ -104,6 +114,8 @@ docker compose up -d --build
 | `POSTGRES_PASSWORD` dans `.env` | Mot de passe technique choisi par l’administrateur pour PostgreSQL et l’API |
 | Mot de passe MySold | Choisi par chaque utilisateur lors de la création du compte sur le site |
 | PIN | Choisi par l’utilisateur pour verrouiller son interface |
+| Clé A2F et codes de secours | Configurés dans le parcours utilisateur ou administrateur ; conserver les codes en lieu sûr |
+| Jeton initial administrateur | Généré à la première visite de `/admin`, affiché une fois dans les logs API, valable 24 heures et à remplacer |
 
 `POSTGRES_PASSWORD` est obligatoire et n’est jamais généré automatiquement.
 Les valeurs `POSTGRES_DB`, `POSTGRES_USER` et `POSTGRES_PASSWORD` sont utilisées
@@ -136,6 +148,12 @@ au prochain lancement. Faire une sauvegarde préalable, puis sauvegarder aussi
 sans réinitialiser les données. Ne jamais supprimer ou remplacer ce dossier.
 La PWA propose ensuite sa mise à jour lorsqu’un nouveau build Web est installé.
 
+Mettre à jour `web` et `api` ensemble. Sans `MYSOLD_ADMIN_EMAIL`, le panneau
+reste désactivé. Un administrateur existant conserve son mot de passe, mais
+doit configurer l’A2F si elle manque avant d’accéder aux données du panneau.
+Ne pas remplacer son adresse pour renouveler un mot de passe : ce changement
+remplace l’identité administrateur et sa configuration A2F.
+
 ## Vérifier et administrer
 
 | Action | Commande |
@@ -147,6 +165,8 @@ La PWA propose ensuite sa mise à jour lorsqu’un nouveau build Web est install
 | Arrêter en conservant les données | `docker compose stop --timeout 120` |
 | Reprendre après un arrêt | `docker compose up -d` |
 | Réinitialiser un mot de passe de compte | `docker compose exec api python manage.py reset-password utilisateur@example.fr` |
+| Générer un mot de passe utilisateur provisoire de 24 h | `docker compose exec api python manage.py temporary-password utilisateur@example.fr` |
+| Renouveler le mot de passe administrateur provisoire de 24 h | `docker compose exec api python manage.py admin-password` |
 
 Les lignes `GET / ... 200 ... Wget` toutes les 15 secondes sont les contrôles de
 santé Web et sont normales. Si l’affichage du site fonctionne mais pas la
@@ -160,6 +180,8 @@ release**, puis relancer la construction. Le serveur ne compile pas Flutter.
 Le [README](../README.md) décrit aussi la compilation depuis les sources et les forks.
 
 Le [guide de sécurité](SECURITE.md) décrit le chiffrement, ses limites et la récupération.
+Le [guide d’administration](ADMINISTRATION.md) décrit l’accès spécial et les réinitialisations.
+Le [guide de test local](LOCAL_TEST.md) permet les essais sur PC et téléphone en Wi-Fi.
 Le [guide de publication](PUBLICATION.md) décrit les pages publiques, les notices
 de l’instance, les cookies et la configuration du référencement.
 Pour chiffrer le trajet depuis un proxy distant, voir l’[option HTTPS directe](HTTPS_ORACLE.md).

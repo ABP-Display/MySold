@@ -6,7 +6,7 @@ from unittest.mock import patch
 from xml.etree import ElementTree
 
 from app import app
-from public_site import PAGES
+from public_site import PAGES, local_capture_mode
 
 class Links(HTMLParser):
     def __init__(self):
@@ -135,17 +135,41 @@ class PublicSiteTests(unittest.TestCase):
             self.assertNotIn(b'javascript:', response.data)
             self.assertNotIn(b'mailto:', response.data)
 
-    def test_unknown_pages_are_404_and_api_errors_stay_json(self):
-        for path in ('/nothing-here', '/public-not-found'):
-            response = self.client.get(path)
-            self.assertEqual(response.status_code, 404)
-            self.assertIn('noindex', response.headers['X-Robots-Tag'])
-            self.assertIn('Page introuvable', response.get_data(as_text=True))
+    def test_unknown_pages_redirect_home_and_api_errors_stay_json(self):
+        for path in ('/nothing-here', '/admin/users', '/settings/security',
+                     '/users/another-user?next=https://attacker.example'):
+            for method in ('GET', 'HEAD'):
+                response = self.client.open(path, method=method)
+                self.assertEqual(response.status_code, 302)
+                self.assertEqual(response.headers['Location'], '/')
+                self.assertIn('no-store', response.headers['Cache-Control'])
+                self.assertIn('noindex', response.headers['X-Robots-Tag'])
+        for path in ('/public-not-found', '/assets/missing', '/missing.js',
+                     '/site-assets/missing.png'):
+            self.assertEqual(self.client.get(path).status_code, 404)
         response = self.client.get('/api/nothing-here')
         self.assertEqual(response.status_code, 404)
         self.assertTrue(response.is_json)
         self.assertEqual(response.headers['Cache-Control'], 'no-store')
         self.assertIn('noindex', response.headers['X-Robots-Tag'])
+
+    def test_browser_api_navigation_redirects_but_fetch_and_post_keep_errors(self):
+        for path in ('/api/nothing-here', '/api/legal/private', '/api/documents/get'):
+            response = self.client.get(path, headers={
+                'Accept': 'text/html', 'Sec-Fetch-Mode': 'navigate',
+            })
+            self.assertEqual(response.status_code, 302)
+            self.assertEqual(response.headers['Location'], '/')
+            self.assertEqual(response.headers['Cache-Control'], 'no-store')
+        response = self.client.get('/api/nothing-here', headers={
+            'Accept': 'application/json', 'Sec-Fetch-Mode': 'cors',
+        })
+        self.assertEqual(response.status_code, 404)
+        self.assertTrue(response.is_json)
+        response = self.client.post('/api/documents/get', headers={'Accept': 'text/html'})
+        self.assertEqual(response.status_code, 403)
+        self.assertTrue(response.is_json)
+        self.connect.assert_not_called()
 
     def test_no_slash_does_not_redirect_https_visitors_to_internal_http(self):
         for path, _, _ in PAGES.values():
@@ -172,6 +196,23 @@ class PublicSiteTests(unittest.TestCase):
         with patch.dict(os.environ, {'MYSOLD_SHOWCASE_LOCAL_CAPTURES': 'true'}):
             self.assertNotIn(b'/local-phone/', self.client.get('/presentation').data)
             self.assertEqual(self.client.get('/site-assets/local-phone/mois-depenses.webp').status_code, 404)
+
+    def test_local_capture_flag_does_not_expose_private_images_to_lan(self):
+        with patch.dict(os.environ, {'MYSOLD_SHOWCASE_LOCAL_CAPTURES': 'true',
+                                    'APP_ORIGIN': 'http://localhost:28086'}):
+            for host, peer, real_ip, allowed in (
+                ('localhost:28086', '127.0.0.1', None, True),
+                ('localhost:28086', '192.168.1.50', None, False),
+                ('192.168.1.123:28086', '127.0.0.1', None, False),
+                ('localhost:28086', '172.18.0.4', '192.168.1.50', False),
+                ('localhost:28086', '172.18.0.4', '127.0.0.1', True),
+                ('localhost:28086', '172.18.0.4', 'invalid', False),
+            ):
+                with self.subTest(host=host, peer=peer, real_ip=real_ip):
+                    with app.test_request_context('/', base_url='http://' + host,
+                            environ_overrides={'REMOTE_ADDR': peer},
+                            headers={'X-Real-IP': real_ip} if real_ip else {}):
+                        self.assertEqual(local_capture_mode(), allowed)
 
     def test_session_cookie_and_technical_storage_are_described_honestly(self):
         response = self.client.get('/cookies/')

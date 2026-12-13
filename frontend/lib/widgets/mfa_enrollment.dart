@@ -24,6 +24,7 @@ class MfaEnrollment extends StatefulWidget {
   final VoidCallback onEnabled;
   final MfaRequest? request;
   final bool requiredEnrollment;
+  final bool sessionAuthorized;
   final String? draftKey;
   final String finishLabel;
   final VoidCallback? onBack;
@@ -37,6 +38,7 @@ class MfaEnrollment extends StatefulWidget {
     required this.onEnabled,
     this.request,
     this.requiredEnrollment = false,
+    this.sessionAuthorized = false,
     this.draftKey,
     this.finishLabel = 'Accéder à mon espace',
     this.onBack,
@@ -99,7 +101,8 @@ class _MfaEnrollmentState extends State<MfaEnrollment>
       'secret': _secret,
       'uri': _uri,
       'code': _code.text,
-      if (widget.password.isEmpty && !_enabled) 'password': _password.text,
+      if (widget.password.isEmpty && !widget.sessionAuthorized && !_enabled)
+        'password': _password.text,
       'enabled': _enabled,
       'uncertain': _activationUncertain,
       'saved': _saved,
@@ -145,11 +148,15 @@ class _MfaEnrollmentState extends State<MfaEnrollment>
         final status = await _request('auth/mfa');
         if (!mounted) return;
         if (status['enabled'] == true) {
-          _acceptEnabled(null);
+          _acceptEnabled(
+            status['recovery_codes'] is List
+                ? List<String>.from(status['recovery_codes'] as List)
+                : null,
+          );
           return;
         }
       }
-      if (_setupPassword.isEmpty) return;
+      if (_setupPassword.isEmpty && !widget.sessionAuthorized) return;
       final data = await _request('auth/mfa/setup', {
         'password': _setupPassword,
         'restart': restart,
@@ -204,6 +211,11 @@ class _MfaEnrollmentState extends State<MfaEnrollment>
       if (error is ApiException && error.code == 'invalid-mfa') {
         _activationUncertain = false;
       }
+      if (error is ApiException && error.code == 'mfa-setup-expired') {
+        _activationUncertain = false;
+        _secret = null;
+        _uri = null;
+      }
       // An interrupted response can follow a committed activation. Check the
       // actual server state before offering to skip an already enabled factor.
       if (error is! ApiException || error.code != 'invalid-mfa') {
@@ -211,7 +223,11 @@ class _MfaEnrollmentState extends State<MfaEnrollment>
           final status = await _request('auth/mfa');
           if (!mounted) return;
           if (status['enabled'] == true) {
-            _acceptEnabled(null);
+            _acceptEnabled(
+              status['recovery_codes'] is List
+                  ? List<String>.from(status['recovery_codes'] as List)
+                  : null,
+            );
             return;
           }
           _activationUncertain = false;
@@ -239,7 +255,11 @@ class _MfaEnrollmentState extends State<MfaEnrollment>
       final status = await _request('auth/mfa');
       if (!mounted) return;
       if (status['enabled'] == true) {
-        _acceptEnabled(null);
+        _acceptEnabled(
+          status['recovery_codes'] is List
+              ? List<String>.from(status['recovery_codes'] as List)
+              : null,
+        );
       } else {
         setState(() => _activationUncertain = false);
       }
@@ -290,7 +310,7 @@ class _MfaEnrollmentState extends State<MfaEnrollment>
 
   Future<void> _confirmRestart() async {
     if (_busy || _finishing || widget.onReset == null) return;
-    final needsPassword = widget.password.isEmpty;
+    final needsPassword = widget.password.isEmpty && !widget.sessionAuthorized;
     final form = GlobalKey<FormState>();
     final confirmed = await showDialog<bool>(
       context: context,
@@ -644,7 +664,9 @@ class _MfaEnrollmentState extends State<MfaEnrollment>
             ),
           ),
         ],
-        if (widget.password.isEmpty && !_enabled) ...[
+        if (widget.password.isEmpty &&
+            !widget.sessionAuthorized &&
+            !_enabled) ...[
           const SizedBox(height: 12),
           authTextFormField(
             key: _passwordKey,

@@ -34,6 +34,8 @@ import 'package:mysold/widgets/icon_loader.dart';
 import 'package:mysold/widgets/pwa_update_prompt.dart';
 import 'package:mysold/widgets/app_workspace.dart';
 import 'package:mysold/services/shake_privacy_service.dart';
+import 'package:mysold/screens/admin/admin_page.dart';
+import 'package:mysold/screens/settings/mfa_recovery_setup_page.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -164,6 +166,9 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
 
     return MaterialApp(
       navigatorKey: _navigatorKey,
+      // Only the session gate chooses an initial page. URL fragments cannot
+      // select an administrative page or bypass registration/PIN checks.
+      initialRoute: '/',
       builder: (context, child) {
         final page = PwaUpdatePrompt(
           navigatorKey: _navigatorKey,
@@ -199,10 +204,13 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
             return const AppLoadingScreen();
           }
 
+          if (LocalAuth.instance.administrator) return const AdminPage();
           return snapshot.data == null
               ? (AuthDraft.read('route')['page'] == 'register'
                     ? const Register()
                     : const LoginPage())
+              : snapshot.data!.mfaReconfigurationRequired
+              ? const MfaRecoverySetupPage()
               : snapshot.data!.registrationPending
               ? const Register()
               : UserPreferencesLoader(

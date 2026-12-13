@@ -25,6 +25,9 @@ from encryption import INDEX_FIELDS, migrate_encryption, vault
 from public_site import site, public_page
 from shared_accounts import configure_shared
 from password_recovery import configure_recovery
+from administration import prepare_admin, admin_email, configure_admin
+from navigation import asset_path, browser_navigation, home_redirect
+from security_events import record_event
 
 UTC = timezone.utc
 SESSION_LIFETIME = timedelta(days=90)
@@ -60,6 +63,27 @@ def migrate():
         db.execute(Path(__file__).with_name('shared_schema.sql').read_text())
         db.commit()
         migrate_encryption(db)
+        after = ''
+        while True:
+            rows = db.execute('''SELECT id FROM users WHERE id>%s AND last_login_at IS NULL
+                ORDER BY id LIMIT 200''', (after,)).fetchall()
+            if not rows:
+                break
+            for row in rows:
+                previous = (load(db, row['id'], 'user') or {}).get('lastConnection')
+                previous = previous.get('value') if isinstance(previous, dict) else previous
+                if isinstance(previous, str):
+                    try:
+                        value = datetime.fromisoformat(previous.replace('Z', '+00:00'))
+                        if value.tzinfo is not None:
+                            db.execute('UPDATE users SET last_login_at=%s WHERE id=%s AND last_login_at IS NULL',
+                                       (value, row['id']))
+                    except ValueError:
+                        pass
+            after = rows[-1]['id']
+            db.commit()
+            vault(db).keys.clear()
+    prepare_admin(connect)
 
 
 def now():
@@ -83,12 +107,19 @@ def digest(value):
 
 @app.errorhandler(Problem)
 def problem(error):
+    if error.status in {401, 403} and browser_navigation():
+        return home_redirect()
     return jsonify(code=error.code, message=error.message), error.status
 
 
 @app.errorhandler(HTTPException)
 def http_problem(error):
+    if (error.code in {401, 403, 404, 405} and not asset_path()
+            and browser_navigation()):
+        return home_redirect()
     if error.code == 404 and not request.path.startswith('/api/'):
+        if request.method in {'GET', 'HEAD'} and not asset_path():
+            return home_redirect()
         return public_page('not_found', 404)
     return jsonify(code='http-error', message=error.description), error.code
 
@@ -113,6 +144,14 @@ def require_application_header():
 
 @app.after_request
 def no_cache(response):
+    attempt = getattr(g, 'security_attempt', None)
+    if attempt:
+        # The failed authentication transaction has rolled back before this hook.
+        try:
+            with connect() as db:
+                record_event(db, *attempt)
+        except Exception:
+            logging.error('Security event recording failed')
     if request.blueprint != 'public_site' or request.path.startswith('/api/'):
         response.headers['Cache-Control'] = 'no-store'
     elif not request.path.startswith('/site-assets/'):
@@ -128,7 +167,8 @@ def session_user(db):
     token = request.cookies.get('mysold_session', '')
     if not token or len(token) > 128:
         return None
-    return db.execute('''SELECT u.id, u.email, u.registration_complete, s.verified_at, s.expires_at FROM sessions s
+    return db.execute('''SELECT u.id, u.email, u.registration_complete,u.mfa_reconfiguration_required,
+        s.verified_at, s.expires_at FROM sessions s
         JOIN users u ON u.id = s.user_id WHERE s.token_hash = %s AND s.expires_at > now()
         AND u.temporary_password_expires_at IS NULL''',
                       (digest(token),)).fetchone()
@@ -141,6 +181,9 @@ def authenticated(function):
             user = session_user(db)
             if not user:
                 raise Problem('Veuillez vous reconnecter.', 'unauthorized', 401)
+            if user['mfa_reconfiguration_required'] and request.path not in {
+                    '/api/auth/mfa', '/api/auth/mfa/setup', '/api/auth/mfa/enable'}:
+                raise Problem('Reconfigurez votre A2F avant d’accéder à vos données.', 'mfa-reconfiguration-required', 403)
             if not user['registration_complete'] and not request.path.startswith('/api/auth/'):
                 raise Problem('Terminez la création de votre compte.', 'registration-incomplete', 403)
             g.db, g.user = db, user
@@ -150,23 +193,44 @@ def authenticated(function):
 
 def cookie_response(user, db=None, mfa_recommended=False):
     token = secrets.token_urlsafe(32)
-    expires_at = now() + SESSION_LIFETIME
+    state = None
     def store(connection):
+        nonlocal state
+        state = connection.execute('''SELECT registration_complete,mfa_reconfiguration_required
+            FROM users WHERE id=%s FOR UPDATE''', (user['id'],)).fetchone()
+        expires_at = now() + (timedelta(minutes=15) if state['mfa_reconfiguration_required'] else SESSION_LIFETIME)
+        connection.execute('UPDATE users SET last_login_at=now() WHERE id=%s', (user['id'],))
         connection.execute('DELETE FROM sessions WHERE expires_at < now()')
         connection.execute('INSERT INTO sessions(token_hash,user_id,expires_at) VALUES (%s,%s,%s)',
                    (digest(token), user['id'], expires_at))
-        return connection.execute('SELECT registration_complete FROM users WHERE id=%s', (user['id'],)).fetchone()['registration_complete']
+        if state['registration_complete'] and not state['mfa_reconfiguration_required']:
+            record_event(connection, user['id'], 'login_succeeded')
+        return expires_at
     if db is None:
         with connect() as connection:
-            complete = store(connection)
+            expires_at = store(connection)
     else:
-        complete = store(db)
-    response = jsonify(user={'uid': user['id'], 'email': user['email'], 'registrationPending': not complete},
+        expires_at = store(db)
+    response = jsonify(user={'uid': user['id'], 'email': user['email'],
+                            'registrationPending': not state['registration_complete'],
+                            'mfaReconfigurationRequired': state['mfa_reconfiguration_required']},
                        expiresAt=expires_at.isoformat(), mfaRecommended=mfa_recommended)
+    # A browser switches identity; it must not retain an administrative session.
+    def clear_administrator(connection):
+        for value in request.cookies.getlist('mysold_admin_session'):
+            if value and len(value) <= 128:
+                connection.execute('DELETE FROM administrator_sessions WHERE token_hash=%s', (digest(value),))
+    if db is not None:
+        clear_administrator(db)
+    elif request.cookies.get('mysold_admin_session'):
+        with connect() as connection:
+            clear_administrator(connection)
     response.set_cookie('mysold_session', token, httponly=True, samesite='Strict',
                         secure=(os.getenv('COOKIE_SECURE', 'true').lower() == 'true'
                                 or request.headers.get('Origin', '').startswith('https://')),
-                        max_age=int(SESSION_LIFETIME.total_seconds()), path='/')
+                        max_age=max(0, int((expires_at-now()).total_seconds())), path='/')
+    response.delete_cookie('mysold_admin_session', path='/api')
+    response.delete_cookie('mysold_admin_session', path='/api/admin')
     return response
 
 
@@ -201,9 +265,14 @@ def health():
 
 @app.get('/api/auth/session')
 def session():
+    administrator = admin_handlers['session']()
+    if administrator:
+        return jsonify(administrator)
     with connect() as db:
         user = session_user(db)
-        return jsonify(user=None if not user else {'uid': user['id'], 'email': user['email'], 'registrationPending': not user['registration_complete']},
+        return jsonify(user=None if not user else {'uid': user['id'], 'email': user['email'],
+            'registrationPending': not user['registration_complete'],
+            'mfaReconfigurationRequired': user['mfa_reconfiguration_required']},
                        expiresAt=user['expires_at'].isoformat() if user else None)
 
 
@@ -213,6 +282,8 @@ def register():
         raise Problem('Les inscriptions sont fermées.', 'registration-closed', 403)
     data = body()
     email, password = credentials(data)
+    if admin_email() and email == admin_email():
+        raise Problem('Impossible de créer ce compte.', 'registration-failed', 409)
     if not (12 <= len(password) <= 256 and re.search(r'[A-Z]', password)
             and re.search(r'[a-z]', password) and re.search(r'[0-9]', password)
             and re.search(r'[^a-zA-Z0-9\s]', password)):
@@ -230,6 +301,7 @@ def register():
             db.execute('INSERT INTO users(id,email,password_hash,registration_complete) VALUES (%s,%s,%s,false)',
                        (uid, email, generate_password_hash(password, method='scrypt')))
             save(db, uid, 'user', profile)
+            record_event(db, uid, 'registration_started')
     except psycopg.errors.UniqueViolation:
         raise Problem('Impossible de créer ce compte.', 'registration-failed', 409)
     return cookie_response({'id': uid, 'email': email})
@@ -254,6 +326,8 @@ def update_registration_credentials():
     if factor and factor['secret']:
         raise Problem('La double authentification est déjà activée.', status=409)
     email, password = credentials(body())
+    if admin_email() and email == admin_email():
+        raise Problem('Cette adresse est réservée à l’administration.', 'reserved-email', 409)
     if not (12 <= len(password) <= 256 and re.search(r'[A-Z]', password)
             and re.search(r'[a-z]', password) and re.search(r'[0-9]', password)
             and re.search(r'[^a-zA-Z0-9\s]', password)):
@@ -300,6 +374,7 @@ def complete_registration():
         raise Problem('Complétez votre profil et vos préférences de sécurité.')
     save(db, uid, 'user', profile)
     db.execute('UPDATE users SET registration_complete=true WHERE id=%s', (uid,))
+    record_event(db, uid, 'registration_completed')
     return jsonify(ok=True)
 
 
@@ -310,12 +385,16 @@ DUMMY_HASH = generate_password_hash(secrets.token_hex(24), method='scrypt')
 @app.post('/api/auth/login')
 def login():
     email, password = credentials(body())
+    if admin_email() and email == admin_email():
+        return admin_handlers['login']({'email': email, 'password': password})
     rate_limit('login-email:' + email)
     rate_limit('login-ip:' + request.headers.get('X-Real-IP', request.remote_addr), 100)
     with connect() as db:
         user = db.execute('SELECT * FROM users WHERE email=%s FOR UPDATE', (email,)).fetchone()
         valid = check_password_hash(user['password_hash'] if user else DUMMY_HASH, password)
         if not user or not valid:
+            if user:
+                g.security_attempt = (user['id'], 'login_failed')
             raise Problem('Adresse e-mail ou mot de passe incorrect.', 'invalid-credentials', 401)
         if user['temporary_password_expires_at'] and user['temporary_password_expires_at'] <= now():
             raise Problem('Mot de passe temporaire expiré. Contactez l’administrateur.', 'temporary-expired', 401)
@@ -352,6 +431,8 @@ def consume_mfa_code(db, uid, factor, code):
 @app.post('/api/auth/mfa/verify')
 def mfa_verify():
     data = body()
+    if isinstance(data.get('challenge'), str) and data['challenge'].startswith('admin.'):
+        return admin_handlers['verify'](data)
     challenge, code = data.get('challenge'), data.get('code')
     if not isinstance(challenge, str) or not 32 <= len(challenge) <= 128:
         raise Problem('Vérification expirée. Recommencez la connexion.', 'mfa-expired', 401)
@@ -367,6 +448,7 @@ def mfa_verify():
                              (digest(challenge),)).fetchone()
         factor = load_factor(db, user['id'])
         if not pending or not factor or not factor['secret'] or not consume_mfa_code(db, user['id'], factor, code):
+            g.security_attempt = (user['id'], 'mfa_failed')
             raise Problem('Code incorrect ou déjà utilisé.', 'invalid-mfa', 401)
         db.execute('DELETE FROM mfa_challenges WHERE user_id=%s', (user['id'],))
         current = db.execute('SELECT * FROM users WHERE id=%s', (user['id'],)).fetchone()
@@ -383,8 +465,14 @@ def mfa_verify():
 
 def mfa_password(data):
     rate_limit('mfa-settings:' + g.user['id'], 15)
+    user = g.db.execute('SELECT password_hash,mfa_reconfiguration_required FROM users WHERE id=%s FOR UPDATE', (g.user['id'],)).fetchone()
+    if not session_user(g.db):
+        raise Problem('Veuillez vous reconnecter.', 'unauthorized', 401)
+    if g.user['mfa_reconfiguration_required']:
+        if not user['mfa_reconfiguration_required']:
+            raise Problem('Veuillez vous reconnecter.', 'unauthorized', 401)
+        return load_factor(g.db, g.user['id'])
     password = data.get('password')
-    user = g.db.execute('SELECT password_hash FROM users WHERE id=%s FOR UPDATE', (g.user['id'],)).fetchone()
     if not isinstance(password, str) or len(password) > 256 or not check_password_hash(user['password_hash'], password):
         raise Problem('Mot de passe incorrect.', 'invalid-credentials', 401)
     return load_factor(g.db, g.user['id'])
@@ -415,6 +503,8 @@ def change_account_credentials():
             raise Problem('Choisissez un mot de passe différent du mot de passe actuel.', 'unchanged-password')
     else:
         value, _ = credentials({'email': data.get('email'), 'password': 'validation-only'})
+        if admin_email() and value == admin_email():
+            raise Problem('Cette adresse est réservée à l’administration.', 'reserved-email', 409)
         if value == g.user['email']:
             raise Problem('Cette adresse est déjà votre adresse de connexion.', 'unchanged-email')
     if factor and factor['secret'] and not consume_mfa_code(g.db, g.user['id'], factor, data.get('code')):
@@ -433,6 +523,7 @@ def change_account_credentials():
         save(g.db, g.user['id'], 'user', profile)
     revoke_other_sessions()
     g.db.execute('DELETE FROM password_challenges WHERE user_id=%s', (g.user['id'],))
+    record_event(g.db, g.user['id'], 'password_changed' if changing_password else 'email_changed')
     return jsonify(ok=True)
 
 
@@ -497,7 +588,7 @@ def mfa_enable():
     data = body()
     factor = mfa_password(data)
     if not factor or factor['secret'] or not factor['pending_secret'] or factor['pending_expires_at'] <= now():
-        raise Problem('Configuration expirée. Recommencez l’activation.', status=409)
+        raise Problem('Configuration expirée. Recommencez l’activation.', 'mfa-setup-expired', 409)
     counter = totp.verify(factor['pending_secret'], data.get('code'))
     if counter is None:
         raise Problem('Code incorrect. Vérifiez l’heure de votre appareil.', 'invalid-mfa', 401)
@@ -505,6 +596,15 @@ def mfa_enable():
         WHERE user_id=%s''', (counter, g.user['id']))
     codes = replace_recovery_codes()
     revoke_other_sessions()
+    record_event(g.db, g.user['id'], 'mfa_enabled')
+    if g.user['mfa_reconfiguration_required']:
+        g.db.execute('UPDATE users SET mfa_reconfiguration_required=false WHERE id=%s', (g.user['id'],))
+        g.db.execute('DELETE FROM sessions WHERE user_id=%s', (g.user['id'],))
+        response = cookie_response(g.user, g.db)
+        data = response.get_json()
+        data.update(ok=True, recovery_codes=codes)
+        response.set_data(app.json.dumps(data))
+        return response
     return jsonify(ok=True, recovery_codes=codes)
 
 
@@ -517,6 +617,7 @@ def mfa_disable():
         raise Problem('Code incorrect ou déjà utilisé.', 'invalid-mfa', 401)
     g.db.execute('DELETE FROM mfa WHERE user_id=%s', (g.user['id'],))
     revoke_other_sessions()
+    record_event(g.db, g.user['id'], 'mfa_disabled')
     return jsonify(ok=True)
 
 
@@ -529,15 +630,23 @@ def mfa_recovery():
         raise Problem('Code incorrect ou déjà utilisé.', 'invalid-mfa', 401)
     codes = replace_recovery_codes()
     revoke_other_sessions()
+    record_event(g.db, g.user['id'], 'recovery_codes_renewed')
     return jsonify(recovery_codes=codes)
 
 
 @app.post('/api/auth/logout')
 def logout():
     with connect() as db:
-        db.execute('DELETE FROM sessions WHERE token_hash=%s', (digest(request.cookies.get('mysold_session', '')),))
+        closed = db.execute('DELETE FROM sessions WHERE token_hash=%s RETURNING user_id',
+                            (digest(request.cookies.get('mysold_session', '')),)).fetchone()
+        if closed:
+            record_event(db, closed['user_id'], 'logout')
+        db.execute('DELETE FROM administrator_sessions WHERE token_hash=%s',
+                   (digest(request.cookies.get('mysold_admin_session', '')),))
     response = jsonify(ok=True)
     response.delete_cookie('mysold_session', path='/')
+    response.delete_cookie('mysold_admin_session', path='/api')
+    response.delete_cookie('mysold_admin_session', path='/api/admin')
     return response
 
 
@@ -1071,6 +1180,7 @@ def annual_analysis():
 
 
 configure_shared(app, authenticated, body, Problem, rate_limit, load, save)
+admin_handlers = configure_admin(app, connect, body, Problem, rate_limit)
 issue_password_change = configure_recovery(app, connect, body, credentials, Problem,
                                           rate_limit, load, load_factor, now, digest, consume_mfa_code)
 

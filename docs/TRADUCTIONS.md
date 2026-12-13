@@ -20,6 +20,10 @@ l’utilisateur ne sont pas traduits.
 - `monthly_analytics_strings.dart` : statistiques mensuelles.
 - `feature_strings.dart` : évolutions annuelles, simulations et libellés récents.
 - `report_strings.dart` : libellés des rapports PDF.
+- `password_strings.dart` : critères de mot de passe et création du compte.
+- `security_strings.dart` : réglages du compte et documents légaux.
+- `recovery_strings.dart` : étapes de récupération du mot de passe.
+- `admin_strings.dart` : accès et panneau d’administration, A2F et métriques.
 - `completed_*.dart` : compléments des catalogues historiques, y compris les
   notices de confidentialité auto-hébergées. Ces compléments ont été préparés
   avec une aide de traduction automatique ; leur nuance rédactionnelle peut
@@ -29,6 +33,8 @@ Les variantes d’accentuation des anciennes clés sont reconnues sans modifier
 les valeurs métier stockées. Les paramètres utilisent des variables nommées,
 par exemple `context.trParams('Année {count}', {'count': year})`. Les modèles
 dynamiques existants sont compilés une seule fois, et non à chaque affichage.
+Les catalogues sont disponibles en mémoire dès le chargement : leur résolution
+synchrone évite un écran intermédiaire lors des transitions connexion/inscription.
 
 ## Rapports PDF
 
@@ -55,7 +61,8 @@ flutter test test/localization_coverage_test.dart
 Ce test vérifie la présence des traductions dans les cinq langues non françaises,
 les appels explicites du code, la conservation des variables et l’absence de
 texte visible écrit directement dans un widget `Text`, hors marque et valeurs
-dynamiques. Cette couverture ne garantit pas, à elle seule, la qualité linguistique
+dynamiques. Il contrôle aussi certains assistants de construction de libellés
+utilisés par l’administration et la récupération. Cette couverture ne garantit pas, à elle seule, la qualité linguistique
 de chaque phrase : les libellés construits indirectement et les nouveaux écrans
 nécessitent également une vérification visuelle.
 
